@@ -4,11 +4,16 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -20,10 +25,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.leveluprun.app.demo.Demos
 import com.leveluprun.app.training.Exercise
 import com.leveluprun.app.ui.theme.Sys
 import com.leveluprun.app.ui.theme.SysLabel
@@ -36,14 +43,26 @@ fun openVideo(context: Context, url: String) {
     }
 }
 
+/** Botones de demostración: animación 3D (si existe) y vídeo dentro de la app. */
 @Composable
 fun VideoButton(exercise: Exercise) {
-    var show by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { show = true }) {
-        Icon(Icons.Filled.PlayCircle, null, tint = Sys.Red)
-        Text("  VER VÍDEO", style = SysLabel, color = Sys.Text)
+    var showVideo by remember { mutableStateOf(false) }
+    var show3d by remember { mutableStateOf(false) }
+    val demo = remember(exercise.id) { Demos.forExercise(exercise.id) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (demo != null) {
+            Button(onClick = { show3d = true }, colors = ButtonDefaults.buttonColors(containerColor = Sys.Blue)) {
+                Icon(Icons.Filled.ViewInAr, null, tint = Color.Black)
+                Text("  VER EN 3D", style = SysLabel, color = Color.Black)
+            }
+        }
+        OutlinedButton(onClick = { showVideo = true }) {
+            Icon(Icons.Filled.PlayCircle, null, tint = Sys.Red)
+            Text("  VÍDEO", style = SysLabel, color = Sys.Text)
+        }
     }
-    if (show) VideoPlayerDialog(exercise.name, exercise.videoLink()) { show = false }
+    if (showVideo) VideoPlayerDialog(exercise.name, exercise.videoLink()) { showVideo = false }
+    if (show3d && demo != null) Demo3DDialog(exercise.name, demo) { show3d = false }
 }
 
 @Composable
