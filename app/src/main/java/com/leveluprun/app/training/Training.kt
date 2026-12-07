@@ -36,7 +36,16 @@ data class Exercise(
     val dose: String,
     val description: String,
     val custom: Boolean = false,
-)
+    /** Enlace a un vídeo demostrativo. Vacío = búsqueda automática en YouTube. */
+    val videoUrl: String = "",
+    /** Texto para buscar el vídeo si no hay enlace (mejor en inglés para técnica). */
+    val videoQuery: String = "",
+) {
+    fun videoLink(): String = videoUrl.ifBlank {
+        val q = videoQuery.ifBlank { "$name ejercicio running" }
+        "https://www.youtube.com/results?search_query=" + java.net.URLEncoder.encode(q, "UTF-8")
+    }
+}
 
 @Serializable
 enum class DayKind(val label: String) { RUN("Carrera"), STRENGTH("Fuerza"), REST("Descanso"), RACE("Carrera objetivo") }
@@ -68,11 +77,24 @@ data class TrainingState(
     val plans: List<TrainingPlan> = DefaultContent.plans(),
     val activePlanId: String? = DefaultContent.BEGINNER_10K,
     val completedDays: Set<String> = emptySet(),
+    /** Ejercicios por defecto que el usuario ha borrado (para no volver a añadirlos). */
+    val deletedDefaultIds: Set<String> = emptySet(),
 )
 
 class TrainingRepository(context: Context) {
     private val store = JsonFile(File(context.filesDir, "training.json"), TrainingState.serializer()) { TrainingState() }
-    private val _state = MutableStateFlow(store.read())
+    private val _state = MutableStateFlow(migrate(store.read()))
+
+    /** Añade ejercicios nuevos de versiones posteriores y completa datos de vídeo de los existentes. */
+    private fun migrate(s: TrainingState): TrainingState {
+        val defaults = DefaultContent.exercises().associateBy { it.id }
+        val updated = s.exercises.map { e ->
+            val d = defaults[e.id]
+            if (d != null && e.videoQuery.isBlank() && e.videoUrl.isBlank()) e.copy(videoQuery = d.videoQuery) else e
+        }
+        val missing = defaults.values.filter { d -> updated.none { it.id == d.id } && d.id !in s.deletedDefaultIds }
+        return s.copy(exercises = updated + missing)
+    }
     val state: StateFlow<TrainingState> = _state.asStateFlow()
 
     private fun update(f: (TrainingState) -> TrainingState) {
@@ -86,9 +108,15 @@ class TrainingRepository(context: Context) {
         s.copy(exercises = if (exists) s.exercises.map { if (it.id == e.id) e else it } else s.exercises + e)
     }
 
-    fun deleteExercise(id: String) = update { s -> s.copy(exercises = s.exercises.filterNot { it.id == id }) }
+    fun deleteExercise(id: String) = update { s ->
+        s.copy(exercises = s.exercises.filterNot { it.id == id }, deletedDefaultIds = s.deletedDefaultIds + id)
+    }
 
-    fun resetExercises() = update { it.copy(exercises = DefaultContent.exercises() + it.exercises.filter { e -> e.custom }) }
+    fun exercise(id: String): Exercise? = _state.value.exercises.firstOrNull { it.id == id }
+
+    fun resetExercises() = update {
+        it.copy(exercises = DefaultContent.exercises() + it.exercises.filter { e -> e.custom }, deletedDefaultIds = emptySet())
+    }
 
     fun setActivePlan(id: String) = update { it.copy(activePlanId = id) }
 

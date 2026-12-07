@@ -242,20 +242,30 @@ private fun MiniStat(value: String, label: String) {
 private fun DailyQuestWindow(app: LevelUpApp, level: Int) {
     val player by app.system.state.collectAsState()
     val history by app.activities.summaries.collectAsState()
+    val training by app.training.state.collectAsState()
     val quest = HunterSystem.questFor(level)
     val p = player.quests[HunterSystem.today()] ?: com.leveluprun.app.system.QuestProgress()
     val todayKm = history.filter { HunterSystem.dateOf(it.startTime) == HunterSystem.today() }.sumOf { it.distanceM } / 1000.0
+    var info by remember { mutableStateOf<com.leveluprun.app.training.Exercise?>(null) }
 
     SystemWindow("Misión diaria: preparación para volverse fuerte") {
-        QuestRow("Flexiones", p.pushups, quest.pushups, step = 5) { app.system.setQuestProgress(pushups = it); app.system.checkQuest(todayKm) }
-        QuestRow("Abdominales", p.situps, quest.situps, step = 5) { app.system.setQuestProgress(situps = it); app.system.checkQuest(todayKm) }
-        QuestRow("Sentadillas", p.squats, quest.squats, step = 5) { app.system.setQuestProgress(squats = it); app.system.checkQuest(todayKm) }
+        Text("Foco de hoy: ${quest.focus}", color = Sys.Glow, fontWeight = FontWeight.Bold)
+        Muted("Toca un ejercicio para ver cómo se hace y su vídeo.")
+        Spacer(Modifier.height(6.dp))
+        quest.items.forEach { item ->
+            val ex = item.exerciseId?.let { id -> training.exercises.firstOrNull { it.id == id } }
+            QuestRow(
+                label = item.label, unit = item.unit, value = p.counts[item.id] ?: 0, target = item.target, step = item.step,
+                onLabel = { if (ex != null) info = ex },
+            ) { app.system.setQuestCount(item.id, it); app.system.checkQuest(todayKm) }
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Correr / caminar", color = Sys.Text, modifier = Modifier.weight(1f))
+            Text("Correr", color = Sys.Text, modifier = Modifier.weight(1f))
             Text("[%.1f / %.0f km]".format(todayKm, quest.runKm), fontFamily = FontFamily.Monospace, color = Sys.Text)
             Spacer(Modifier.width(8.dp))
             CheckMark(todayKm >= quest.runKm)
         }
+        Muted("Los km se suman solos con tus actividades de hoy. Haz los ejercicios de técnica tras calentar o al inicio del rodaje.")
         Spacer(Modifier.height(8.dp))
         if (p.rewarded) {
             Text("✔ MISIÓN COMPLETADA", style = SysLabel, color = Sys.Green)
@@ -265,18 +275,26 @@ private fun DailyQuestWindow(app: LevelUpApp, level: Int) {
                 color = Sys.Red, fontSize = 12.sp,
             )
         }
-        Muted("La misión crece con tu rango hasta llegar a 100 / 100 / 100 / 10 km.")
     }
+    info?.let { com.leveluprun.app.ui.components.ExerciseInfoDialog(it) { info = null } }
 }
 
 @Composable
-private fun QuestRow(label: String, value: Int, target: Int, step: Int, onChange: (Int) -> Unit) {
+private fun QuestRow(label: String, unit: String, value: Int, target: Int, step: Int, onLabel: () -> Unit, onChange: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = Sys.Text, modifier = Modifier.weight(1f))
+        Text(
+            label, color = Sys.Text, fontSize = 14.sp,
+            modifier = Modifier
+                .weight(1f)
+                .clickable { onLabel() },
+        )
         IconButton(onClick = { onChange(value - step) }, modifier = Modifier.size(32.dp)) {
             Icon(Icons.Filled.Remove, "Menos", tint = Sys.Muted)
         }
-        Text("[$value / $target]", fontFamily = FontFamily.Monospace, color = Sys.Text)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("[$value/$target]", fontFamily = FontFamily.Monospace, color = Sys.Text)
+            Text(unit, color = Sys.Muted, fontSize = 10.sp)
+        }
         IconButton(onClick = { onChange(value + step) }, modifier = Modifier.size(32.dp)) {
             Icon(Icons.Filled.Add, "Más", tint = Sys.Glow)
         }

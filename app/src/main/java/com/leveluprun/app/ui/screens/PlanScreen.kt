@@ -48,6 +48,7 @@ import com.leveluprun.app.training.Level
 import com.leveluprun.app.training.PlanDay
 import com.leveluprun.app.ui.components.Muted
 import com.leveluprun.app.ui.components.SystemWindow
+import com.leveluprun.app.ui.components.VideoButton
 import com.leveluprun.app.ui.theme.Sys
 import com.leveluprun.app.ui.theme.SysLabel
 
@@ -57,9 +58,14 @@ fun PlanScreen(app: LevelUpApp) {
     Column(Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = tab, containerColor = Sys.Panel, contentColor = Sys.Glow) {
             Tab(tab == 0, { tab = 0 }, text = { Text("PLAN", style = SysLabel) })
-            Tab(tab == 1, { tab = 1 }, text = { Text("EJERCICIOS", style = SysLabel) })
+            Tab(tab == 1, { tab = 1 }, text = { Text("TÉCNICA", style = SysLabel) })
+            Tab(tab == 2, { tab = 2 }, text = { Text("EJERCICIOS", style = SysLabel) })
         }
-        if (tab == 0) PlanTab(app) else ExercisesTab(app)
+        when (tab) {
+            0 -> PlanTab(app)
+            1 -> ExercisesTab(app, techniqueOnly = true)
+            else -> ExercisesTab(app, techniqueOnly = false)
+        }
     }
 }
 
@@ -185,10 +191,10 @@ private fun PlanTab(app: LevelUpApp) {
 }
 
 @Composable
-private fun ExercisesTab(app: LevelUpApp) {
+private fun ExercisesTab(app: LevelUpApp, techniqueOnly: Boolean) {
     val st by app.training.state.collectAsState()
-    var level by remember { mutableStateOf<Level?>(Level.BEGINNER) }
-    var category by remember { mutableStateOf<ExerciseCategory?>(null) }
+    var level by remember(techniqueOnly) { mutableStateOf<Level?>(if (techniqueOnly) null else Level.BEGINNER) }
+    var category by remember(techniqueOnly) { mutableStateOf<ExerciseCategory?>(if (techniqueOnly) ExerciseCategory.DRILLS else null) }
     var editing by remember { mutableStateOf<Exercise?>(null) }
     val list = st.exercises.filter { (level == null || it.level == level) && (category == null || it.category == category) }
 
@@ -197,6 +203,17 @@ private fun ExercisesTab(app: LevelUpApp) {
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (techniqueOnly) item {
+            SystemWindow("Escuela de técnica", accent = Sys.Gold) {
+                Text("Correr mejor = correr más rápido gastando menos.", color = Sys.Text, fontWeight = FontWeight.Bold)
+                Muted(
+                    "Rutina recomendada 2–3 veces por semana, después de 10 min de trote suave:\n" +
+                        "1. Skipping bajo · 2. Skipping A · 3. Talones al glúteo · 4. Skipping B (cuando domines el A) · " +
+                        "5. Carioca · 6. 4 rectas progresivas.\n" +
+                        "2–3 series de 20 m de cada uno, volviendo caminando. Calidad antes que velocidad: si la técnica se rompe, para.",
+                )
+            }
+        }
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(level == null, { level = null }, { Text("Todos") })
@@ -205,10 +222,12 @@ private fun ExercisesTab(app: LevelUpApp) {
                         colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Sys.rankColor(l.rank).copy(alpha = 0.35f)))
                 }
             }
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(category == null, { category = null }, { Text("Todo") })
-                ExerciseCategory.entries.forEach { c ->
-                    FilterChip(category == c, { category = c }, { Text(c.label) })
+            if (!techniqueOnly) {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(category == null, { category = null }, { Text("Todo") })
+                    ExerciseCategory.entries.forEach { c ->
+                        FilterChip(category == c, { category = c }, { Text(c.label) })
+                    }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -230,6 +249,7 @@ private fun ExercisesTab(app: LevelUpApp) {
                     Text(e.dose, color = Sys.Gold, style = SysLabel)
                 }
                 Text(e.description, color = Sys.Muted, fontSize = 13.sp)
+                VideoButton(e)
             }
         }
         item {
@@ -245,6 +265,7 @@ private fun ExercisesTab(app: LevelUpApp) {
         var desc by remember(e.id) { mutableStateOf(e.description) }
         var lvl by remember(e.id) { mutableStateOf(e.level) }
         var cat by remember(e.id) { mutableStateOf(e.category) }
+        var video by remember(e.id) { mutableStateOf(e.videoUrl) }
         val isNew = st.exercises.none { it.id == e.id }
         AlertDialog(
             onDismissRequest = { editing = null },
@@ -255,6 +276,11 @@ private fun ExercisesTab(app: LevelUpApp) {
                     OutlinedTextField(name, { name = it }, label = { Text("Nombre") }, singleLine = true)
                     OutlinedTextField(dose, { dose = it }, label = { Text("Series / tiempo") }, singleLine = true)
                     OutlinedTextField(desc, { desc = it }, label = { Text("Descripción") }, minLines = 2)
+                    OutlinedTextField(
+                        video, { video = it }, singleLine = true,
+                        label = { Text("Enlace de vídeo (opcional)") },
+                        supportingText = { Text("Vacío = búsqueda automática en YouTube", fontSize = 11.sp) },
+                    )
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Level.entries.forEach { l -> FilterChip(lvl == l, { lvl = l }, { Text(l.label, fontSize = 11.sp) }) }
                     }
@@ -265,7 +291,7 @@ private fun ExercisesTab(app: LevelUpApp) {
             },
             confirmButton = {
                 TextButton(enabled = name.isNotBlank(), onClick = {
-                    app.training.upsertExercise(e.copy(name = name, dose = dose, description = desc, level = lvl, category = cat))
+                    app.training.upsertExercise(e.copy(name = name, dose = dose, description = desc, level = lvl, category = cat, videoUrl = video.trim()))
                     editing = null
                 }) { Text("GUARDAR") }
             },

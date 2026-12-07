@@ -1,0 +1,66 @@
+package com.leveluprun.app.ui.components
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.leveluprun.app.training.Exercise
+import com.leveluprun.app.ui.theme.Sys
+import com.leveluprun.app.ui.theme.SysLabel
+
+/** Abre el vídeo demostrativo (YouTube u otro enlace) en la app o el navegador. */
+fun openVideo(context: Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: ActivityNotFoundException) {
+    }
+}
+
+@Composable
+fun VideoButton(exercise: Exercise) {
+    val context = LocalContext.current
+    OutlinedButton(onClick = { openVideo(context, exercise.videoLink()) }) {
+        Icon(Icons.Filled.PlayCircle, null, tint = Sys.Red)
+        Text("  VER VÍDEO", style = SysLabel, color = Sys.Text)
+    }
+}
+
+@Composable
+fun ExerciseInfoDialog(exercise: Exercise, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Sys.PanelAlt,
+        title = {
+            Column {
+                Text("[ ${exercise.category.label.uppercase()} · RANGO ${exercise.level.rank} ]", style = SysLabel, color = Sys.Blue)
+                Text(exercise.name, fontWeight = FontWeight.Black, fontSize = 20.sp, color = Sys.Text)
+            }
+        },
+        text = {
+            Column {
+                Text(exercise.dose, style = SysLabel, color = Sys.Gold)
+                Spacer(Modifier.height(6.dp))
+                Text(exercise.description, color = Sys.Text)
+                Spacer(Modifier.height(12.dp))
+                VideoButton(exercise)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("CERRAR", style = SysLabel, color = Sys.Glow) } },
+    )
+}

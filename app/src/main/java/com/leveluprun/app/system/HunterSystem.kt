@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import java.io.File
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -42,9 +43,8 @@ enum class Rank(val letter: String, val minLevel: Int, val title: String) {
 
 @Serializable
 data class QuestProgress(
-    val pushups: Int = 0,
-    val situps: Int = 0,
-    val squats: Int = 0,
+    /** id del objetivo -> cantidad hecha */
+    val counts: Map<String, Int> = emptyMap(),
     val rewarded: Boolean = false,
 )
 
@@ -59,10 +59,19 @@ data class PlayerState(
     val penaltyAcknowledged: String? = null,
 )
 
+data class QuestItem(
+    val id: String,
+    val label: String,
+    val target: Int,
+    val unit: String,
+    val step: Int,
+    /** Ejercicio de la biblioteca con explicación y vídeo */
+    val exerciseId: String?,
+)
+
 data class DailyQuest(
-    val pushups: Int,
-    val situps: Int,
-    val squats: Int,
+    val focus: String,
+    val items: List<QuestItem>,
     val runKm: Double,
 )
 
@@ -124,16 +133,52 @@ class HunterSystem(context: Context) {
             return (km * record.type.xpPerKm + s.elevationGainM / 10.0 + s.movingTimeS / 120.0).roundToInt()
         }
 
-        fun questFor(level: Int): DailyQuest {
-            // La misión escala con el rango hasta la versión "de la serie": 100/100/100/10 km
+        /**
+         * Misión diaria centrada en running. Cada día de la semana tiene un foco
+         * (técnica, velocidad, fuerza de corredor, cadencia, potencia, movilidad)
+         * y todo escala con tu rango hasta llegar a 10 km diarios en rango S.
+         */
+        fun questFor(level: Int, date: LocalDate = LocalDate.now()): DailyQuest {
             val tier = Rank.forLevel(level).ordinal
-            return when (tier) {
-                0 -> DailyQuest(10, 15, 20, 1.0)
-                1 -> DailyQuest(25, 30, 35, 2.0)
-                2 -> DailyQuest(40, 45, 50, 3.0)
-                3 -> DailyQuest(60, 60, 70, 5.0)
-                4 -> DailyQuest(80, 80, 85, 7.0)
-                else -> DailyQuest(100, 100, 100, 10.0)
+            val sets = 3 + tier / 2
+            val reps = 20 + 15 * tier
+            val strides = 4 + tier
+            val minutes = 5 + tier
+            val km = listOf(1.0, 2.0, 3.0, 5.0, 7.0, 10.0)[tier]
+            fun drill(id: String, label: String, target: Int, unit: String, step: Int = 1) =
+                QuestItem(id, label, target, unit, step, "ex-$id")
+            return when (date.dayOfWeek) {
+                DayOfWeek.MONDAY -> DailyQuest("Técnica: elevación de rodilla", listOf(
+                    drill("a-skip", "Skipping A (20 m)", sets, "series"),
+                    drill("butt-kicks", "Talones al glúteo (20 m)", sets, "series"),
+                ), km)
+                DayOfWeek.TUESDAY -> DailyQuest("Velocidad", listOf(
+                    drill("strides", "Rectas progresivas (80 m)", strides, "rectas"),
+                    drill("fast-feet", "Pies rápidos (10 s)", sets + 1, "series"),
+                ), km)
+                DayOfWeek.WEDNESDAY -> DailyQuest("Fuerza de corredor", listOf(
+                    drill("calf-raise", "Elevación de gemelos", reps, "reps", 5),
+                    drill("glute-bridge", "Puente de glúteo", reps, "reps", 5),
+                ), km)
+                DayOfWeek.THURSDAY -> DailyQuest("Técnica: apoyo activo", listOf(
+                    if (tier >= 1) drill("b-skip", "Skipping B (20 m)", sets, "series")
+                    else drill("a-march", "Marcha A (20 m)", sets, "series"),
+                    drill("ankling", "Skipping bajo (20 m)", sets, "series"),
+                ), km)
+                DayOfWeek.FRIDAY -> DailyQuest("Cadencia", listOf(
+                    drill("cadence-run", "Carrera a 170–180 ppm (1 min)", sets + 2, "bloques"),
+                    drill("high-knees", "Rodillas arriba (15 m)", sets, "series"),
+                ), km)
+                DayOfWeek.SATURDAY -> DailyQuest("Potencia", listOf(
+                    if (tier >= 2) drill("bounding", "Multisaltos (30 m)", sets, "series")
+                    else drill("carioca", "Carioca (20 m por lado)", sets, "series"),
+                    if (tier >= 2) drill("hill-sprints", "Sprints en cuesta (10 s)", strides, "sprints")
+                    else drill("squat", "Sentadillas", reps, "reps", 5),
+                ), km)
+                else -> DailyQuest("Movilidad y recuperación", listOf(
+                    drill("hip-mob", "Movilidad de cadera", minutes, "min"),
+                    drill("arm-swing", "Braceo (30 s)", sets, "series"),
+                ), (km / 2).coerceAtLeast(1.0))
             }
         }
 
@@ -167,16 +212,11 @@ class HunterSystem(context: Context) {
 
     fun questProgress(date: String = today()): QuestProgress = _state.value.quests[date] ?: QuestProgress()
 
-    fun setQuestProgress(pushups: Int? = null, situps: Int? = null, squats: Int? = null) {
+    fun setQuestCount(itemId: String, value: Int) {
         val d = today()
         update {
             val cur = it.quests[d] ?: QuestProgress()
-            val n = cur.copy(
-                pushups = (pushups ?: cur.pushups).coerceAtLeast(0),
-                situps = (situps ?: cur.situps).coerceAtLeast(0),
-                squats = (squats ?: cur.squats).coerceAtLeast(0),
-            )
-            it.copy(quests = it.quests + (d to n))
+            it.copy(quests = it.quests + (d to cur.copy(counts = cur.counts + (itemId to value.coerceAtLeast(0)))))
         }
     }
 
@@ -184,7 +224,8 @@ class HunterSystem(context: Context) {
     fun checkQuest(todayKm: Double) {
         val q = questFor(level)
         val p = questProgress()
-        if (!p.rewarded && p.pushups >= q.pushups && p.situps >= q.situps && p.squats >= q.squats && todayKm >= q.runKm) {
+        val allDone = q.items.all { (p.counts[it.id] ?: 0) >= it.target }
+        if (!p.rewarded && allDone && todayKm >= q.runKm) {
             update { it.copy(quests = it.quests + (today() to p.copy(rewarded = true))) }
             _events.tryEmit(SystemEvent.QuestCompleted)
             addXp(QUEST_XP, "Misión diaria completada")
