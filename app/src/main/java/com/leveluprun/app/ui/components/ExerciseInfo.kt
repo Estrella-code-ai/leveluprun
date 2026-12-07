@@ -15,6 +15,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -34,11 +38,12 @@ fun openVideo(context: Context, url: String) {
 
 @Composable
 fun VideoButton(exercise: Exercise) {
-    val context = LocalContext.current
-    OutlinedButton(onClick = { openVideo(context, exercise.videoLink()) }) {
+    var show by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { show = true }) {
         Icon(Icons.Filled.PlayCircle, null, tint = Sys.Red)
         Text("  VER VÍDEO", style = SysLabel, color = Sys.Text)
     }
+    if (show) VideoPlayerDialog(exercise.name, exercise.videoLink()) { show = false }
 }
 
 @Composable
