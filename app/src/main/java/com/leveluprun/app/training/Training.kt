@@ -1,0 +1,116 @@
+package com.leveluprun.app.training
+
+import android.content.Context
+import com.leveluprun.app.data.JsonFile
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
+import java.io.File
+import java.util.UUID
+
+@Serializable
+enum class Level(val label: String, val rank: String) {
+    BEGINNER("Principiante", "E"),
+    INTERMEDIATE("Intermedio", "C"),
+    ADVANCED("Avanzado", "A"),
+    PRO("Profesional", "S"),
+}
+
+@Serializable
+enum class ExerciseCategory(val label: String) {
+    RUN("Carrera"),
+    STRENGTH("Fuerza"),
+    CORE("Core"),
+    MOBILITY("Movilidad"),
+    DRILLS("Técnica"),
+}
+
+@Serializable
+data class Exercise(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val category: ExerciseCategory,
+    val level: Level,
+    /** Ej.: "3 × 12", "4 × 30 s", "20 min" */
+    val dose: String,
+    val description: String,
+    val custom: Boolean = false,
+)
+
+@Serializable
+enum class DayKind(val label: String) { RUN("Carrera"), STRENGTH("Fuerza"), REST("Descanso"), RACE("Carrera objetivo") }
+
+@Serializable
+data class PlanDay(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val kind: DayKind,
+    val details: String,
+    val minutes: Int = 0,
+)
+
+@Serializable
+data class PlanWeek(val number: Int, val focus: String, val days: List<PlanDay>)
+
+@Serializable
+data class TrainingPlan(
+    val id: String,
+    val name: String,
+    val level: Level,
+    val goal: String,
+    val weeks: List<PlanWeek>,
+)
+
+@Serializable
+data class TrainingState(
+    val exercises: List<Exercise> = DefaultContent.exercises(),
+    val plans: List<TrainingPlan> = DefaultContent.plans(),
+    val activePlanId: String? = DefaultContent.BEGINNER_10K,
+    val completedDays: Set<String> = emptySet(),
+)
+
+class TrainingRepository(context: Context) {
+    private val store = JsonFile(File(context.filesDir, "training.json"), TrainingState.serializer()) { TrainingState() }
+    private val _state = MutableStateFlow(store.read())
+    val state: StateFlow<TrainingState> = _state.asStateFlow()
+
+    private fun update(f: (TrainingState) -> TrainingState) {
+        val v = f(_state.value)
+        _state.value = v
+        store.write(v)
+    }
+
+    fun upsertExercise(e: Exercise) = update { s ->
+        val exists = s.exercises.any { it.id == e.id }
+        s.copy(exercises = if (exists) s.exercises.map { if (it.id == e.id) e else it } else s.exercises + e)
+    }
+
+    fun deleteExercise(id: String) = update { s -> s.copy(exercises = s.exercises.filterNot { it.id == id }) }
+
+    fun resetExercises() = update { it.copy(exercises = DefaultContent.exercises() + it.exercises.filter { e -> e.custom }) }
+
+    fun setActivePlan(id: String) = update { it.copy(activePlanId = id) }
+
+    fun toggleDay(dayId: String) = update {
+        it.copy(completedDays = if (dayId in it.completedDays) it.completedDays - dayId else it.completedDays + dayId)
+    }
+
+    fun updateDay(planId: String, day: PlanDay) = update { s ->
+        s.copy(plans = s.plans.map { p ->
+            if (p.id != planId) p else p.copy(weeks = p.weeks.map { w ->
+                w.copy(days = w.days.map { if (it.id == day.id) day else it })
+            })
+        })
+    }
+
+    /** Siguiente sesión pendiente del plan activo. */
+    fun nextSession(): Pair<PlanWeek, PlanDay>? {
+        val s = _state.value
+        val plan = s.plans.firstOrNull { it.id == s.activePlanId } ?: return null
+        for (w in plan.weeks) for (d in w.days) {
+            if (d.kind != DayKind.REST && d.id !in s.completedDays) return w to d
+        }
+        return null
+    }
+}

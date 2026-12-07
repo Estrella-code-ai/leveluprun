@@ -1,0 +1,197 @@
+package com.leveluprun.app.tracking
+
+import android.location.Location
+import com.leveluprun.app.analysis.Analysis
+import com.leveluprun.app.data.ActivityRecord
+import com.leveluprun.app.data.ActivityType
+import com.leveluprun.app.data.TrackPoint
+import com.leveluprun.app.data.TrackSegment
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+
+enum class RecStatus { IDLE, RECORDING, PAUSED }
+
+data class LiveState(
+    val status: RecStatus = RecStatus.IDLE,
+    val type: ActivityType = ActivityType.RUN,
+    val startTime: Long = 0,
+    val segments: List<List<TrackPoint>> = emptyList(),
+    val distanceM: Double = 0.0,
+    /** Tiempo activo (sin pausas) en segundos */
+    val activeSeconds: Long = 0,
+    val autoPaused: Boolean = false,
+    val currentSpeed: Double = 0.0,
+    val lastLat: Double? = null,
+    val lastLon: Double? = null,
+    val accuracy: Float = 0f,
+    val altitude: Double = Double.NaN,
+    val elevGain: Double = 0.0,
+    val hr: Int = 0,
+    val gpsFix: Boolean = false,
+    /** Tiempo y distancia al inicio del km/vuelta actual para calcular su ritmo */
+    val lapStartSeconds: Long = 0,
+    val lapStartDistance: Double = 0.0,
+    val lastLapPace: Double = 0.0,
+) {
+    val avgPace: Double get() = if (distanceM > 10) activeSeconds / (distanceM / 1000.0) else 0.0
+    val currentPace: Double get() = if (currentSpeed > 0.3) 1000.0 / currentSpeed else 0.0
+    val lapPace: Double get() {
+        val d = distanceM - lapStartDistance
+        return if (d > 20) (activeSeconds - lapStartSeconds) / (d / 1000.0) else 0.0
+    }
+    val pointCount: Int get() = segments.sumOf { it.size }
+}
+
+/** Estado de la grabación en curso (vive mientras el servicio en primer plano está activo). */
+class Tracker {
+    private val _state = MutableStateFlow(LiveState())
+    val state: StateFlow<LiveState> = _state.asStateFlow()
+
+    private var stillSince = 0L
+    private var lastAltRef = Double.NaN
+    private val recentSpeeds = ArrayDeque<Pair<Long, Double>>()
+
+    var autoPauseEnabled = true
+
+    fun start(type: ActivityType) {
+        _state.value = LiveState(
+            status = RecStatus.RECORDING, type = type, startTime = System.currentTimeMillis(),
+            segments = listOf(emptyList()),
+            lastLat = _state.value.lastLat, lastLon = _state.value.lastLon,
+        )
+        lastAltRef = Double.NaN
+        recentSpeeds.clear()
+    }
+
+    fun pause() {
+        if (_state.value.status == RecStatus.RECORDING) _state.value = _state.value.copy(status = RecStatus.PAUSED)
+    }
+
+    fun resume() {
+        val s = _state.value
+        if (s.status == RecStatus.PAUSED) {
+            _state.value = s.copy(status = RecStatus.RECORDING, segments = s.segments + listOf(emptyList()), autoPaused = false)
+        }
+    }
+
+    fun reset() {
+        _state.value = LiveState(lastLat = _state.value.lastLat, lastLon = _state.value.lastLon)
+    }
+
+    fun setHr(bpm: Int) {
+        if (_state.value.hr != bpm) _state.value = _state.value.copy(hr = bpm)
+    }
+
+    /** Llamado cada segundo. Devuelve true si se ha completado un nuevo km (para el aviso de voz). */
+    fun tick() {
+        val s = _state.value
+        if (s.status != RecStatus.RECORDING) return
+        if (s.autoPaused) return
+        _state.value = s.copy(activeSeconds = s.activeSeconds + 1)
+    }
+
+    fun markLap() {
+        val s = _state.value
+        _state.value = s.copy(lapStartSeconds = s.activeSeconds, lapStartDistance = s.distanceM, lastLapPace = s.lapPace)
+    }
+
+    fun onLocation(loc: Location) {
+        val s = _state.value
+        val now = loc.time.takeIf { it > 0 } ?: System.currentTimeMillis()
+        val good = loc.accuracy <= 35f
+        var next = s.copy(
+            lastLat = loc.latitude, lastLon = loc.longitude, accuracy = loc.accuracy,
+            gpsFix = good, altitude = if (loc.hasAltitude()) loc.altitude else s.altitude,
+        )
+        if (s.status != RecStatus.RECORDING || !good) {
+            _state.value = next
+            return
+        }
+        val seg = s.segments.lastOrNull() ?: emptyList()
+        val prev = seg.lastOrNull()
+        val point = TrackPoint(
+            t = now, lat = loc.latitude, lon = loc.longitude,
+            alt = if (loc.hasAltitude()) loc.altitude else Double.NaN,
+            hr = s.hr, acc = loc.accuracy,
+        )
+        var addDist = 0.0
+        var speed = if (loc.hasSpeed()) loc.speed.toDouble() else 0.0
+        if (prev != null) {
+            val d = Analysis.haversine(prev.lat, prev.lon, point.lat, point.lon)
+            val dt = (point.t - prev.t) / 1000.0
+            if (dt <= 0) return
+            val v = d / dt
+            if (v > 12.0) return // salto de GPS
+            // Ignora micro-movimientos por ruido cuando estás quieto
+            if (d < loc.accuracy * 0.25 && v < 0.6) {
+                speed = 0.0
+            } else {
+                addDist = d
+            }
+            if (!loc.hasSpeed()) speed = v
+        }
+        // Velocidad suavizada de los últimos ~6 s
+        recentSpeeds.addLast(now to speed)
+        while (recentSpeeds.size > 1 && now - recentSpeeds.first().first > 6000) recentSpeeds.removeFirst()
+        val smooth = recentSpeeds.map { it.second }.average()
+
+        // Auto-pausa: parado más de 8 s
+        var autoPaused = s.autoPaused
+        if (autoPauseEnabled) {
+            if (smooth < 0.45) {
+                if (stillSince == 0L) stillSince = now
+                if (now - stillSince > 8000) autoPaused = true
+            } else {
+                stillSince = 0L
+                autoPaused = false
+            }
+        } else autoPaused = false
+
+        // Desnivel con histéresis de 3 m para evitar ruido
+        var gain = s.elevGain
+        if (!point.alt.isNaN()) {
+            if (lastAltRef.isNaN()) lastAltRef = point.alt
+            val diff = point.alt - lastAltRef
+            if (diff >= 3) { gain += diff; lastAltRef = point.alt } else if (diff <= -3) lastAltRef = point.alt
+        }
+
+        val newSegs = s.segments.dropLast(1) + listOf(seg + point)
+        next = next.copy(
+            segments = newSegs,
+            distanceM = s.distanceM + if (autoPaused) 0.0 else addDist,
+            currentSpeed = smooth,
+            autoPaused = autoPaused,
+            elevGain = gain,
+        )
+        _state.value = next
+    }
+
+    fun buildRecord(): ActivityRecord? {
+        val s = _state.value
+        val segs = s.segments.filter { it.size >= 2 }.map { TrackSegment(it) }
+        if (segs.isEmpty()) return null
+        val start = s.startTime
+        val hour = LocalDateTime.now().hour
+        val moment = when (hour) {
+            in 5..11 -> "matutina"
+            in 12..19 -> "vespertina"
+            else -> "nocturna"
+        }
+        val name = "${s.type.label} $moment · " +
+            LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMM", Locale("es", "ES")))
+        return ActivityRecord(
+            id = UUID.randomUUID().toString(),
+            type = s.type,
+            name = name,
+            startTime = start,
+            endTime = System.currentTimeMillis(),
+            segments = segs,
+            source = "phone",
+        )
+    }
+}
