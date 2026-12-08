@@ -57,6 +57,8 @@ data class PlanDay(
     val kind: DayKind,
     val details: String,
     val minutes: Int = 0,
+    /** Distancia objetivo en km (0 = se calcula a partir de los minutos) */
+    val km: Double = 0.0,
 )
 
 @Serializable
@@ -69,6 +71,16 @@ data class TrainingPlan(
     val level: Level,
     val goal: String,
     val weeks: List<PlanWeek>,
+    /** Si tiene fecha de inicio (lunes ISO), cada semana del plan cae en una semana real del calendario */
+    val startDate: String? = null,
+)
+
+@Serializable
+data class RaceGoal(
+    val name: String,
+    /** Fecha ISO */
+    val date: String,
+    val distanceKm: Double,
 )
 
 @Serializable
@@ -81,6 +93,7 @@ data class TrainingState(
     val deletedDefaultIds: Set<String> = emptySet(),
     /** Repeticiones actuales por ejercicio de peso corporal (las vas subiendo tú) */
     val bodyweightReps: Map<String, Int> = emptyMap(),
+    val race: RaceGoal? = null,
 )
 
 class TrainingRepository(context: Context) {
@@ -121,6 +134,23 @@ class TrainingRepository(context: Context) {
     }
 
     fun setActivePlan(id: String) = update { it.copy(activePlanId = id) }
+
+    /** Guarda la carrera objetivo, genera su plan y lo activa. */
+    fun setRace(race: RaceGoal, plan: TrainingPlan) = update { s ->
+        s.copy(
+            race = race,
+            plans = s.plans.filterNot { it.id == RacePlanner.PLAN_ID } + plan,
+            activePlanId = plan.id,
+        )
+    }
+
+    fun clearRace() = update { s ->
+        s.copy(
+            race = null,
+            plans = s.plans.filterNot { it.id == RacePlanner.PLAN_ID },
+            activePlanId = if (s.activePlanId == RacePlanner.PLAN_ID) DefaultContent.BEGINNER_10K else s.activePlanId,
+        )
+    }
 
     fun toggleDay(dayId: String) = update {
         it.copy(completedDays = if (dayId in it.completedDays) it.completedDays - dayId else it.completedDays + dayId)

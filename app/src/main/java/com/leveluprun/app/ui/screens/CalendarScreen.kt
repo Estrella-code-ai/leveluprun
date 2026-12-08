@@ -57,6 +57,7 @@ fun CalendarTab(app: LevelUpApp) {
     val schedule by app.schedule.state.collectAsState()
     val history by app.activities.summaries.collectAsState()
     val player by app.system.state.collectAsState()
+    val trainingState by app.training.state.collectAsState()
     var month by remember { mutableStateOf(YearMonth.now()) }
     var editing by remember { mutableStateOf<LocalDate?>(null) }
     var editingWeekday by remember { mutableStateOf<DayOfWeek?>(null) }
@@ -70,6 +71,8 @@ fun CalendarTab(app: LevelUpApp) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        RaceGoalCard(app)
+
         SystemWindow("Calendario de misiones") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { month = month.minusMonths(1) }) {
@@ -106,6 +109,9 @@ fun CalendarTab(app: LevelUpApp) {
                                 val col = dayTypeColor(type)
                                 val isToday = date == today
                                 val rewarded = player.quests[date.toString()]?.rewarded == true
+                                val km = remember(date, schedule, trainingState) {
+                                    if (type == DayType.CARDIO_TECH || type == DayType.RACE) runCatching { app.questFor(date).runKm }.getOrDefault(0.0) else 0.0
+                                }
                                 Column(
                                     Modifier
                                         .fillMaxSize()
@@ -116,7 +122,8 @@ fun CalendarTab(app: LevelUpApp) {
                                     verticalArrangement = Arrangement.Center,
                                 ) {
                                     Text("$dayNum", color = Sys.Text, fontSize = 12.sp, fontWeight = if (isToday) FontWeight.Black else FontWeight.Normal)
-                                    Text(type.emoji, fontSize = 13.sp)
+                                    Text(type.emoji, fontSize = 12.sp)
+                                    if (km > 0) Text(fmtKm(km), color = Sys.Text, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                                     if (rewarded) Text("✔", color = Sys.Green, fontSize = 10.sp)
                                     else if (date.toString() in activeDays) Text("•", color = Sys.Glow, fontSize = 10.sp)
                                 }
@@ -133,7 +140,7 @@ fun CalendarTab(app: LevelUpApp) {
                     Text("${t.emoji} ${t.label}", color = Sys.Text, fontSize = 13.sp)
                 }
             }
-            Muted("✔ misión completada · • actividad grabada. Toca un día para cambiar su tipo.")
+            Muted("✔ misión completada · • actividad grabada. Toca un día para ver qué toca y cambiarlo.")
         }
 
         SystemWindow("Semana tipo", accent = Sys.Purple) {
@@ -167,12 +174,7 @@ fun CalendarTab(app: LevelUpApp) {
     }
 
     editing?.let { date ->
-        TypePicker(
-            title = date.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", es)).replaceFirstChar { it.uppercase() },
-            current = app.schedule.typeFor(date, schedule),
-            onPick = { app.schedule.setDate(date, it); editing = null },
-            onDismiss = { editing = null },
-        )
+        DayDetail(app, date, onDismiss = { editing = null })
     }
     editingWeekday?.let { d ->
         TypePicker(
@@ -209,5 +211,62 @@ private fun TypePicker(title: String, current: DayType, onPick: (DayType) -> Uni
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("CERRAR") } },
+    )
+}
+
+private fun fmtKm(km: Double): String =
+    if (km % 1.0 == 0.0) "${km.toInt()}k" else String.format(Locale.US, "%.1fk", km)
+
+/** Qué toca un día concreto: tipo, carrera y ejercicios, y opción de cambiar el tipo. */
+@Composable
+private fun DayDetail(app: LevelUpApp, date: LocalDate, onDismiss: () -> Unit) {
+    val schedule by app.schedule.state.collectAsState()
+    val trainingState by app.training.state.collectAsState()
+    val type = app.schedule.typeFor(date, schedule)
+    val quest = remember(date, schedule, trainingState) { runCatching { app.questFor(date) }.getOrNull() }
+    var changing by remember { mutableStateOf(false) }
+    val title = date.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", es)).replaceFirstChar { it.uppercase() }
+    if (changing) {
+        TypePicker(
+            title = title,
+            current = type,
+            onPick = { app.schedule.setDate(date, it); changing = false },
+            onDismiss = { changing = false },
+        )
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Sys.PanelAlt,
+        title = {
+            Column {
+                Text(title, color = Sys.Text)
+                Text("${type.emoji} ${type.label}", color = dayTypeColor(type), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+        },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (quest == null) {
+                    Muted("No se pudo calcular la sesión de este día.")
+                } else {
+                    if (quest.focus.isNotBlank()) Text(quest.focus, color = Sys.Glow, fontSize = 13.sp)
+                    if (quest.runKm > 0) Text("🏃 Distancia objetivo: ${String.format(Locale.US, "%.1f", quest.runKm)} km", color = Sys.Text, fontWeight = FontWeight.Bold)
+                    quest.items.forEach { it2 ->
+                        val amount = when {
+                            it2.reps > 0 -> "${it2.target} × ${it2.reps} ${it2.repsUnit}"
+                            it2.unit.isNotBlank() && it2.target > 1 -> "${it2.target} ${it2.unit}"
+                            else -> ""
+                        }
+                        Column {
+                            Text("• ${it2.label}" + if (amount.isNotBlank()) "  ($amount)" else "", color = Sys.Text, fontSize = 13.sp)
+                            if (it2.detail.isNotBlank()) Text(it2.detail, color = Sys.Muted, fontSize = 11.sp, modifier = Modifier.padding(start = 10.dp))
+                        }
+                    }
+                    if (quest.items.isEmpty() && quest.runKm <= 0) Muted("Descanso: deja que el cuerpo se adapte. Paseo o movilidad suave si te apetece.")
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("CERRAR") } },
+        dismissButton = { TextButton(onClick = { changing = true }) { Text("CAMBIAR TIPO", color = Sys.Muted) } },
     )
 }

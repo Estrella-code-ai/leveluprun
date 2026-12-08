@@ -16,6 +16,7 @@ enum class DayType(val label: String, val short: String, val emoji: String) {
     TECH("Técnica", "TÉC", "🎯"),
     BODYWEIGHT("Peso corporal", "PC", "💪"),
     REST("Descanso", "DESC", "🛌"),
+    RACE("Día de carrera", "RACE", "🏁"),
 }
 
 @Serializable
@@ -61,5 +62,8 @@ class ScheduleRepository(context: Context) {
         it.copy(overrides = if (base == type) it.overrides - date.toString() else it.overrides + (date.toString() to type))
     }
 
-    fun resetWeek() = update { ScheduleState() }
+    fun clearDate(date: LocalDate) = update { it.copy(overrides = it.overrides - date.toString()) }
+
+    /** Restaura la semana recomendada manteniendo los días de carrera. */
+    fun resetWeek() = update { ScheduleState(overrides = it.overrides.filterValues { v -> v == DayType.RACE }) }
 }

@@ -51,7 +51,7 @@ class LevelUpApp : Application() {
     /** Misión / sesión de hoy según el calendario, tu rango y el plan activo. */
     fun questFor(date: LocalDate = LocalDate.now()): DailyQuest {
         val tier = Rank.forLevel(system.level).ordinal
-        return DailyPlanner.build(date, schedule.typeFor(date), tier, training.state.value)
+        return DailyPlanner.build(date, schedule.typeFor(date), tier, training.state.value) { schedule.typeFor(it) }
     }
 
     /** Revisa la misión diaria y marca en el plan lo completado. */
@@ -73,6 +73,35 @@ class LevelUpApp : Application() {
         system.addXp(xp, record.name)
         refreshQuest()
         return xp
+    }
+
+    /** Tirada más larga de las últimas 4 semanas (km). */
+    fun recentLongestKm(): Double {
+        val since = System.currentTimeMillis() - 28L * 24 * 3600 * 1000
+        return activities.summaries.value.filter { it.startTime >= since }.maxOfOrNull { it.distanceM / 1000.0 } ?: 0.0
+    }
+
+    /** Configura la carrera objetivo: genera el plan, marca el día de carrera y el anterior de descanso. */
+    fun setRace(race: com.leveluprun.app.training.RaceGoal): String? {
+        training.state.value.race?.let { old ->
+            val d = LocalDate.parse(old.date)
+            schedule.clearDate(d); schedule.clearDate(d.minusDays(1))
+        }
+        val runsPerWeek = schedule.state.value.week.values.count { it == DayType.CARDIO_TECH }
+        val res = com.leveluprun.app.training.RacePlanner.generate(race, LocalDate.now(), recentLongestKm(), runsPerWeek)
+        training.setRace(race, res.plan)
+        val d = LocalDate.parse(race.date)
+        schedule.setDate(d, DayType.RACE)
+        schedule.setDate(d.minusDays(1), DayType.REST)
+        return res.warning
+    }
+
+    fun clearRace() {
+        training.state.value.race?.let { old ->
+            val d = LocalDate.parse(old.date)
+            schedule.clearDate(d); schedule.clearDate(d.minusDays(1))
+        }
+        training.clearRace()
     }
 
     fun todayKm(): Double {

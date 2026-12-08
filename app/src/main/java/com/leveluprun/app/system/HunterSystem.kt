@@ -193,7 +193,8 @@ class HunterSystem(context: Context) {
             update { it.copy(quests = it.quests + (today() to p.copy(rewarded = true))) }
             _events.tryEmit(SystemEvent.QuestCompleted)
             val rest = quest.dayType == com.leveluprun.app.training.DayType.REST
-            addXp(if (rest) 15 else QUEST_XP, "Misión diaria completada")
+            val race = quest.dayType == com.leveluprun.app.training.DayType.RACE
+            addXp(if (rest) 15 else if (race) 200 else QUEST_XP, if (race) "¡Carrera completada!" else "Misión diaria completada")
             update {
                 val m = it.stats.toMutableMap()
                 val stat = when (quest.dayType) {
@@ -201,6 +202,7 @@ class HunterSystem(context: Context) {
                     com.leveluprun.app.training.DayType.TECH -> Stat.AGI
                     com.leveluprun.app.training.DayType.BODYWEIGHT -> Stat.STR
                     com.leveluprun.app.training.DayType.REST -> Stat.SEN
+                    com.leveluprun.app.training.DayType.RACE -> Stat.AGI
                 }
                 m[stat.name] = (m[stat.name] ?: 10) + 1
                 it.copy(stats = m)

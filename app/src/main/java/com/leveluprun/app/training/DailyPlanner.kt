@@ -27,7 +27,41 @@ object DailyPlanner {
 
     fun repsFor(id: String, training: TrainingState): Int = training.bodyweightReps[id] ?: defaultReps[id] ?: 10
 
-    fun build(date: LocalDate, type: DayType, tier: Int, training: TrainingState): DailyQuest {
+    /**
+     * Sesión de carrera que toca en [date]. Con plan de carrera (fechado), la n-ésima sesión de la
+     * semana del plan cae en el n-ésimo día de "Cardio + técnica" de esa semana. Con un plan normal,
+     * es la siguiente sesión pendiente.
+     */
+    fun runFor(date: LocalDate, training: TrainingState, typeOf: (LocalDate) -> DayType): Pair<PlanWeek, PlanDay>? {
+        val plan = training.plans.firstOrNull { it.id == training.activePlanId } ?: return null
+        val start = plan.startDate?.let { LocalDate.parse(it) } ?: run {
+            // Plan sin fechas: las sesiones pendientes se reparten en los próximos días de cardio
+            val today = LocalDate.now()
+            if (date.isBefore(today)) return null
+            val pending = plan.weeks.flatMap { w -> w.days.filter { (it.kind == DayKind.RUN || it.kind == DayKind.RACE) && it.id !in training.completedDays }.map { w to it } }
+            var n = 0
+            var d = today
+            while (d.isBefore(date)) {
+                if (typeOf(d) == DayType.CARDIO_TECH) n++
+                d = d.plusDays(1)
+            }
+            return pending.getOrNull(n)
+        }
+        if (date.isBefore(start)) return null
+        val weekIdx = (java.time.temporal.ChronoUnit.DAYS.between(start, date) / 7).toInt()
+        val week = plan.weeks.getOrNull(weekIdx) ?: return null
+        val monday = start.plusWeeks(weekIdx.toLong())
+        var nth = 0
+        var d = monday
+        while (d.isBefore(date)) {
+            if (typeOf(d) == DayType.CARDIO_TECH) nth++
+            d = d.plusDays(1)
+        }
+        val runs = week.days.filter { it.kind == DayKind.RUN }
+        return runs.getOrNull(nth)?.let { week to it }
+    }
+
+    fun build(date: LocalDate, type: DayType, tier: Int, training: TrainingState, typeOf: (LocalDate) -> DayType = { type }): DailyQuest {
         val sets = 2 + (tier + 1) / 2          // 2,3,3,4,4,5
         val strides = 4 + tier                 // 4..9
         val rot = date.dayOfYear % 3
@@ -37,10 +71,11 @@ object DailyPlanner {
 
         return when (type) {
             DayType.CARDIO_TECH -> {
-                val next = nextRun(training)
+                val next = runFor(date, training, typeOf)
                 val minutes = next?.second?.minutes?.takeIf { it > 0 } ?: (25 + tier * 8)
-                // Distancia objetivo = tiempo de carrera del plan a tu ritmo suave (redondeado a 0,5 km)
-                val km = max(1.0, ((minutes * 0.75) / easyPace[tier] * 2).roundToInt() / 2.0)
+                // Distancia objetivo: la del plan, o el tiempo de carrera a tu ritmo suave (redondeado a 0,5 km)
+                val km = next?.second?.km?.takeIf { it > 0 }
+                    ?: max(1.0, ((minutes * 0.75) / easyPace[tier] * 2).roundToInt() / 2.0)
                 val warm = when (rot) {
                     0 -> listOf(drill("ankling", "Skipping bajo (20 m)", sets), drill("a-skip", "Skipping A (20 m)", sets),
                         drill("butt-kicks", "Talones al glúteo (20 m)", sets))
@@ -57,7 +92,8 @@ object DailyPlanner {
                         QuestItem("warmup", "Calentamiento: 5 min trote muy suave + movilidad", 1, "hecho", 1, "ex-hip-mob", QuestKind.WARMUP),
                     ) + warm + listOf(
                         QuestItem("run", "Carrera", 1, "", 1, null, QuestKind.RUN,
-                            detail = next?.second?.details?.lines()?.getOrNull(1) ?: "Carrera continua suave (puedes hablar)"),
+                            detail = next?.second?.let { d -> d.details.lines().let { l -> if (l.size >= 3) l[1] else d.details } }
+                                ?: "Carrera continua suave (puedes hablar)"),
                         drill("strides", "Rectas progresivas (80 m) al terminar", strides, "rectas"),
                         QuestItem("cooldown", "Vuelta a la calma: 5 min caminando + estirar gemelos", 1, "hecho", 1, "ex-calf-stretch", QuestKind.WARMUP),
                     ),
@@ -102,6 +138,23 @@ object DailyPlanner {
                         )
                     },
                     runKm = 0.0,
+                )
+            }
+            DayType.RACE -> {
+                val race = training.race
+                val km = race?.distanceKm ?: 10.0
+                DailyQuest(
+                    dayType = type,
+                    focus = race?.name ?: "Carrera",
+                    items = listOf(
+                        QuestItem("warmup", "Calentamiento: 10 min suave + movilidad", 1, "hecho", 1, "ex-hip-mob", QuestKind.WARMUP),
+                        drill("a-skip", "Skipping A (20 m)", 2),
+                        drill("strides", "Rectas progresivas (80 m)", 3, "rectas"),
+                        QuestItem("run", "¡Carrera!", 1, "", 1, null, QuestKind.RUN,
+                            detail = "Sal controlado, mantén en la mitad y aprieta al final. Disfrútala."),
+                    ),
+                    runKm = km,
+                    planDayId = "race-day",
                 )
             }
             DayType.REST -> DailyQuest(

@@ -69,6 +69,7 @@ fun dayTypeColor(t: DayType): Color = when (t) {
     DayType.TECH -> Sys.Gold
     DayType.BODYWEIGHT -> Sys.Purple
     DayType.REST -> Sys.Muted
+    DayType.RACE -> Sys.Red
 }
 
 /** Entrenamiento guiado del día: ejercicios en orden, series, repeticiones y carrera con distancia objetivo. */

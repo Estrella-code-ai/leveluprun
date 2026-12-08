@@ -182,6 +182,8 @@ fun HomeScreen(app: LevelUpApp, onSession: () -> Unit, onOpen: (String) -> Unit)
                 if (points > 0) Text("Puntos disponibles: $points", color = Sys.Gold, style = SysLabel)
             }
 
+            RaceGoalCard(app, compact = true)
+
             // ----- Misión diaria (según el calendario) -----
             DailyQuestWindow(app, onSession)
 
