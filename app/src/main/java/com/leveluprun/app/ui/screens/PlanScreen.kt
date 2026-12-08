@@ -26,7 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,16 +55,17 @@ import com.leveluprun.app.ui.theme.SysLabel
 @Composable
 fun PlanScreen(app: LevelUpApp) {
     var tab by remember { mutableStateOf(0) }
+    val titles = listOf("CALENDARIO", "PLAN", "TÉCNICA", "EJERCICIOS", "CONSEJOS")
     Column(Modifier.fillMaxSize()) {
-        TabRow(selectedTabIndex = tab, containerColor = Sys.Panel, contentColor = Sys.Glow) {
-            Tab(tab == 0, { tab = 0 }, text = { Text("PLAN", style = SysLabel) })
-            Tab(tab == 1, { tab = 1 }, text = { Text("TÉCNICA", style = SysLabel) })
-            Tab(tab == 2, { tab = 2 }, text = { Text("EJERCICIOS", style = SysLabel) })
+        ScrollableTabRow(selectedTabIndex = tab, containerColor = Sys.Panel, contentColor = Sys.Glow, edgePadding = 8.dp) {
+            titles.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t, style = SysLabel) }) }
         }
         when (tab) {
-            0 -> PlanTab(app)
-            1 -> ExercisesTab(app, techniqueOnly = true)
-            else -> ExercisesTab(app, techniqueOnly = false)
+            0 -> CalendarTab(app)
+            1 -> PlanTab(app)
+            2 -> ExercisesTab(app, techniqueOnly = true)
+            3 -> ExercisesTab(app, techniqueOnly = false)
+            else -> TipsTab()
         }
     }
 }

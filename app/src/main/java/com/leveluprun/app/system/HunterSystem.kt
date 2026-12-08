@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import java.io.File
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -59,20 +58,32 @@ data class PlayerState(
     val penaltyAcknowledged: String? = null,
 )
 
+enum class QuestKind { WARMUP, DRILL, RUN, BODYWEIGHT, RECOVERY }
+
 data class QuestItem(
     val id: String,
     val label: String,
+    /** Series / rectas / minutos a completar */
     val target: Int,
     val unit: String,
     val step: Int,
-    /** Ejercicio de la biblioteca con explicación y vídeo */
+    /** Ejercicio de la biblioteca con explicación, 3D y vídeo */
     val exerciseId: String?,
+    val kind: QuestKind = QuestKind.DRILL,
+    /** Repeticiones (o segundos) por serie en los días de peso corporal */
+    val reps: Int = 0,
+    val repsUnit: String = "",
+    val adjustable: Boolean = false,
+    val detail: String = "",
 )
 
 data class DailyQuest(
+    val dayType: com.leveluprun.app.training.DayType,
     val focus: String,
     val items: List<QuestItem>,
     val runKm: Double,
+    /** Sesión del plan que se completa al cumplir la distancia */
+    val planDayId: String? = null,
 )
 
 sealed class SystemEvent {
@@ -133,55 +144,6 @@ class HunterSystem(context: Context) {
             return (km * record.type.xpPerKm + s.elevationGainM / 10.0 + s.movingTimeS / 120.0).roundToInt()
         }
 
-        /**
-         * Misión diaria centrada en running. Cada día de la semana tiene un foco
-         * (técnica, velocidad, fuerza de corredor, cadencia, potencia, movilidad)
-         * y todo escala con tu rango hasta llegar a 10 km diarios en rango S.
-         */
-        fun questFor(level: Int, date: LocalDate = LocalDate.now()): DailyQuest {
-            val tier = Rank.forLevel(level).ordinal
-            val sets = 3 + tier / 2
-            val reps = 20 + 15 * tier
-            val strides = 4 + tier
-            val minutes = 5 + tier
-            val km = listOf(1.0, 2.0, 3.0, 5.0, 7.0, 10.0)[tier]
-            fun drill(id: String, label: String, target: Int, unit: String, step: Int = 1) =
-                QuestItem(id, label, target, unit, step, "ex-$id")
-            return when (date.dayOfWeek) {
-                DayOfWeek.MONDAY -> DailyQuest("Técnica: elevación de rodilla", listOf(
-                    drill("a-skip", "Skipping A (20 m)", sets, "series"),
-                    drill("butt-kicks", "Talones al glúteo (20 m)", sets, "series"),
-                ), km)
-                DayOfWeek.TUESDAY -> DailyQuest("Velocidad", listOf(
-                    drill("strides", "Rectas progresivas (80 m)", strides, "rectas"),
-                    drill("fast-feet", "Pies rápidos (10 s)", sets + 1, "series"),
-                ), km)
-                DayOfWeek.WEDNESDAY -> DailyQuest("Fuerza de corredor", listOf(
-                    drill("calf-raise", "Elevación de gemelos", reps, "reps", 5),
-                    drill("glute-bridge", "Puente de glúteo", reps, "reps", 5),
-                ), km)
-                DayOfWeek.THURSDAY -> DailyQuest("Técnica: apoyo activo", listOf(
-                    if (tier >= 1) drill("b-skip", "Skipping B (20 m)", sets, "series")
-                    else drill("a-march", "Marcha A (20 m)", sets, "series"),
-                    drill("ankling", "Skipping bajo (20 m)", sets, "series"),
-                ), km)
-                DayOfWeek.FRIDAY -> DailyQuest("Cadencia", listOf(
-                    drill("cadence-run", "Carrera a 170–180 ppm (1 min)", sets + 2, "bloques"),
-                    drill("high-knees", "Rodillas arriba (15 m)", sets, "series"),
-                ), km)
-                DayOfWeek.SATURDAY -> DailyQuest("Potencia", listOf(
-                    if (tier >= 2) drill("bounding", "Multisaltos (30 m)", sets, "series")
-                    else drill("carioca", "Carioca (20 m por lado)", sets, "series"),
-                    if (tier >= 2) drill("hill-sprints", "Sprints en cuesta (10 s)", strides, "sprints")
-                    else drill("squat", "Sentadillas", reps, "reps", 5),
-                ), km)
-                else -> DailyQuest("Movilidad y recuperación", listOf(
-                    drill("hip-mob", "Movilidad de cadera", minutes, "min"),
-                    drill("arm-swing", "Braceo (30 s)", sets, "series"),
-                ), (km / 2).coerceAtLeast(1.0))
-            }
-        }
-
         const val QUEST_XP = 40
     }
 
@@ -220,28 +182,39 @@ class HunterSystem(context: Context) {
         }
     }
 
+    fun isDone(item: QuestItem, p: QuestProgress, todayKm: Double, quest: DailyQuest): Boolean =
+        if (item.kind == QuestKind.RUN) todayKm >= quest.runKm else (p.counts[item.id] ?: 0) >= item.target
+
     /** Comprueba si la misión diaria de hoy está completa y entrega la recompensa una vez. */
-    fun checkQuest(todayKm: Double) {
-        val q = questFor(level)
+    fun checkQuest(quest: DailyQuest, todayKm: Double): Boolean {
         val p = questProgress()
-        val allDone = q.items.all { (p.counts[it.id] ?: 0) >= it.target }
-        if (!p.rewarded && allDone && todayKm >= q.runKm) {
+        val allDone = quest.items.all { isDone(it, p, todayKm, quest) } && todayKm >= quest.runKm
+        if (!p.rewarded && allDone) {
             update { it.copy(quests = it.quests + (today() to p.copy(rewarded = true))) }
             _events.tryEmit(SystemEvent.QuestCompleted)
-            addXp(QUEST_XP, "Misión diaria completada")
-            // Recompensa clásica: +1 punto de VIT y AGI no asignable
+            val rest = quest.dayType == com.leveluprun.app.training.DayType.REST
+            addXp(if (rest) 15 else QUEST_XP, "Misión diaria completada")
             update {
                 val m = it.stats.toMutableMap()
-                m[Stat.VIT.name] = (m[Stat.VIT.name] ?: 10) + 1
+                val stat = when (quest.dayType) {
+                    com.leveluprun.app.training.DayType.CARDIO_TECH -> Stat.VIT
+                    com.leveluprun.app.training.DayType.TECH -> Stat.AGI
+                    com.leveluprun.app.training.DayType.BODYWEIGHT -> Stat.STR
+                    com.leveluprun.app.training.DayType.REST -> Stat.SEN
+                }
+                m[stat.name] = (m[stat.name] ?: 10) + 1
                 it.copy(stats = m)
             }
+            return true
         }
+        return false
     }
 
-    /** ¿Ayer quedó la misión sin completar (y aún no se avisó)? */
-    fun pendingPenalty(): Boolean {
+    /** ¿Ayer quedó la misión sin completar (y aún no se avisó)? Los días de descanso no penalizan. */
+    fun pendingPenalty(yesterdayWasRest: Boolean): Boolean {
         val y = LocalDate.now().minusDays(1).toString()
         val s = _state.value
+        if (yesterdayWasRest) return false
         if (s.penaltyAcknowledged == today()) return false
         if (s.quests.isEmpty()) return false
         return s.quests[y]?.rewarded != true

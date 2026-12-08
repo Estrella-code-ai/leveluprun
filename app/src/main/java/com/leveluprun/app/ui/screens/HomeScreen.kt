@@ -58,7 +58,7 @@ import com.leveluprun.app.ui.theme.Sys
 import com.leveluprun.app.ui.theme.SysLabel
 
 @Composable
-fun HomeScreen(app: LevelUpApp, onStart: () -> Unit, onOpen: (String) -> Unit) {
+fun HomeScreen(app: LevelUpApp, onSession: () -> Unit, onOpen: (String) -> Unit) {
     val player by app.system.state.collectAsState()
     val profile by app.profile.profile.collectAsState()
     val history by app.activities.summaries.collectAsState()
@@ -129,7 +129,9 @@ fun HomeScreen(app: LevelUpApp, onStart: () -> Unit, onOpen: (String) -> Unit) {
 
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             // ----- Penalización -----
-            var showPenalty by remember { mutableStateOf(app.system.pendingPenalty()) }
+            var showPenalty by remember {
+                mutableStateOf(app.system.pendingPenalty(app.schedule.typeFor(java.time.LocalDate.now().minusDays(1)) == com.leveluprun.app.training.DayType.REST))
+            }
             if (showPenalty) {
                 SystemWindow("Aviso", accent = Sys.Red) {
                     Text("No completaste la misión diaria de ayer.", color = Sys.Text, fontWeight = FontWeight.Bold)
@@ -180,27 +182,11 @@ fun HomeScreen(app: LevelUpApp, onStart: () -> Unit, onOpen: (String) -> Unit) {
                 if (points > 0) Text("Puntos disponibles: $points", color = Sys.Gold, style = SysLabel)
             }
 
-            // ----- Misión diaria -----
-            DailyQuestWindow(app, level)
+            // ----- Misión diaria (según el calendario) -----
+            DailyQuestWindow(app, onSession)
 
-            // ----- Siguiente sesión -----
-            val next = remember(training) { app.training.nextSession() }
-            SystemWindow("Siguiente misión del plan", accent = Sys.Purple) {
-                if (next == null) {
-                    Muted("No hay plan activo o lo has completado. ¡Elige otro en la pestaña Plan!")
-                } else {
-                    val (w, d) = next
-                    Text("Semana ${w.number} · ${d.title}", fontWeight = FontWeight.Bold, color = Sys.Text)
-                    Muted(w.focus)
-                    Spacer(Modifier.height(4.dp))
-                    Text(d.details, color = Sys.Text, fontSize = 14.sp)
-                }
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = onStart, modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Sys.Blue),
-                ) { Text("ACEPTAR MISIÓN", style = SysLabel, color = Color.Black) }
-            }
+            // ----- Semana -----
+            WeekStrip(app)
 
             // ----- Resumen semanal -----
             val weekAgo = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
@@ -239,66 +225,80 @@ private fun MiniStat(value: String, label: String) {
 }
 
 @Composable
-private fun DailyQuestWindow(app: LevelUpApp, level: Int) {
+private fun DailyQuestWindow(app: LevelUpApp, onSession: () -> Unit) {
     val player by app.system.state.collectAsState()
     val history by app.activities.summaries.collectAsState()
     val training by app.training.state.collectAsState()
-    val quest = HunterSystem.questFor(level)
+    val schedule by app.schedule.state.collectAsState()
+    val quest = remember(player.totalXp, training, schedule) { app.questFor() }
     val p = player.quests[HunterSystem.today()] ?: com.leveluprun.app.system.QuestProgress()
-    val todayKm = history.filter { HunterSystem.dateOf(it.startTime) == HunterSystem.today() }.sumOf { it.distanceM } / 1000.0
-    var info by remember { mutableStateOf<com.leveluprun.app.training.Exercise?>(null) }
+    val todayKm = remember(history) { app.todayKm() }
+    val color = dayTypeColor(quest.dayType)
 
-    SystemWindow("Misión diaria: preparación para volverse fuerte") {
-        Text("Foco de hoy: ${quest.focus}", color = Sys.Glow, fontWeight = FontWeight.Bold)
-        Muted("Toca un ejercicio para ver cómo se hace y su vídeo.")
+    SystemWindow("Misión diaria: preparación para volverse fuerte", accent = color) {
+        Text("Hoy: ${quest.dayType.emoji} ${quest.dayType.label}", color = color, fontWeight = FontWeight.Black, fontSize = 18.sp)
+        Muted(quest.focus)
         Spacer(Modifier.height(6.dp))
         quest.items.forEach { item ->
-            val ex = item.exerciseId?.let { id -> training.exercises.firstOrNull { it.id == id } }
-            QuestRow(
-                label = item.label, unit = item.unit, value = p.counts[item.id] ?: 0, target = item.target, step = item.step,
-                onLabel = { if (ex != null) info = ex },
-            ) { app.system.setQuestCount(item.id, it); app.system.checkQuest(todayKm) }
+            val done = app.system.isDone(item, p, todayKm, quest)
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(item.label, color = Sys.Text, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                val prog = when {
+                    item.kind == com.leveluprun.app.system.QuestKind.RUN -> "[%.1f/%.1f km]".format(todayKm, quest.runKm)
+                    item.target <= 1 -> ""
+                    else -> "[${p.counts[item.id] ?: 0}/${item.target}]"
+                }
+                Text(prog, fontFamily = FontFamily.Monospace, color = Sys.Muted, fontSize = 13.sp)
+                Spacer(Modifier.width(6.dp))
+                CheckMark(done)
+            }
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Correr", color = Sys.Text, modifier = Modifier.weight(1f))
-            Text("[%.1f / %.0f km]".format(todayKm, quest.runKm), fontFamily = FontFamily.Monospace, color = Sys.Text)
-            Spacer(Modifier.width(8.dp))
-            CheckMark(todayKm >= quest.runKm)
-        }
-        Muted("Los km se suman solos con tus actividades de hoy. Haz los ejercicios de técnica tras calentar o al inicio del rodaje.")
         Spacer(Modifier.height(8.dp))
         if (p.rewarded) {
             Text("✔ MISIÓN COMPLETADA", style = SysLabel, color = Sys.Green)
-        } else {
-            Text(
-                "AVISO: no completar la misión diaria conllevará una penalización.",
-                color = Sys.Red, fontSize = 12.sp,
-            )
+        } else if (quest.dayType != com.leveluprun.app.training.DayType.REST) {
+            Text("AVISO: no completar la misión diaria conllevará una penalización.", color = Sys.Red, fontSize = 12.sp)
         }
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = onSession, modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = color),
+        ) { Text(if (quest.dayType == com.leveluprun.app.training.DayType.REST) "VER RECUPERACIÓN" else "EMPEZAR ENTRENAMIENTO", style = SysLabel, color = Color.Black) }
     }
-    info?.let { com.leveluprun.app.ui.components.ExerciseInfoDialog(it) { info = null } }
 }
 
 @Composable
-private fun QuestRow(label: String, unit: String, value: Int, target: Int, step: Int, onLabel: () -> Unit, onChange: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            label, color = Sys.Text, fontSize = 14.sp,
-            modifier = Modifier
-                .weight(1f)
-                .clickable { onLabel() },
-        )
-        IconButton(onClick = { onChange(value - step) }, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Filled.Remove, "Menos", tint = Sys.Muted)
+private fun WeekStrip(app: LevelUpApp) {
+    val schedule by app.schedule.state.collectAsState()
+    val player by app.system.state.collectAsState()
+    val today = java.time.LocalDate.now()
+    val monday = today.minusDays((today.dayOfWeek.value - 1).toLong())
+    SystemWindow("Esta semana", accent = Sys.Purple) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            for (i in 0 until 7) {
+                val d = monday.plusDays(i.toLong())
+                val t = app.schedule.typeFor(d, schedule)
+                val c = dayTypeColor(t)
+                val isToday = d == today
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(2.dp)
+                        .background(c.copy(alpha = if (isToday) 0.35f else 0.15f), androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        d.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale("es", "ES")).take(2).uppercase(),
+                        style = SysLabel.copy(fontSize = 10.sp), color = if (isToday) Sys.Text else Sys.Muted,
+                    )
+                    Text(t.emoji, fontSize = 16.sp)
+                    Text(t.short, fontSize = 8.sp, color = c)
+                    if (player.quests[d.toString()]?.rewarded == true) Text("✔", color = Sys.Green, fontSize = 10.sp)
+                }
+            }
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("[$value/$target]", fontFamily = FontFamily.Monospace, color = Sys.Text)
-            Text(unit, color = Sys.Muted, fontSize = 10.sp)
-        }
-        IconButton(onClick = { onChange(value + step) }, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Filled.Add, "Más", tint = Sys.Glow)
-        }
-        CheckMark(value >= target)
+        Muted("Cambia la semana o cualquier día en Plan → Calendario.")
     }
 }
 

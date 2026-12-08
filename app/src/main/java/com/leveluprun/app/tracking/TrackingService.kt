@@ -98,7 +98,10 @@ class TrackingService : android.app.Service(), LocationListener {
                 nextCueKm = app.profile.profile.value.voiceEveryKm.coerceAtLeast(0.5)
                 acquireWakeLock()
                 startTicker()
-                speak("Sistema activado. ${type.label}. ¡Comienza la misión!")
+                val target = tracker.state.value.targetM
+                speak("Sistema activado. ${type.label}. " +
+                    (if (target > 0) "Objetivo: ${"%.1f".format(java.util.Locale("es", "ES"), target / 1000)} kilómetros. " else "") +
+                    "¡Comienza la misión!")
             }
             ACTION_PAUSE -> {
                 tracker.pause(); speak("Pausa")
@@ -187,6 +190,9 @@ class TrackingService : android.app.Service(), LocationListener {
                 tracker.setHr(app.heartRate.currentBpm())
                 tracker.tick()
                 checkVoiceCue()
+                if (tracker.checkTarget()) {
+                    speak("¡Objetivo cumplido! Has completado ${"%.1f".format(java.util.Locale("es", "ES"), tracker.state.value.targetM / 1000)} kilómetros. Misión de carrera superada.")
+                }
                 if (++n % 3 == 0) {
                     val nm = getSystemService(NotificationManager::class.java)
                     try {

@@ -98,6 +98,21 @@ private fun ankleLeg(p: Double, amp: Double): Leg {
     return Leg(hip = amp * up, knee = amp * 1.8 * up, ankle = 15 * up - 15 * (1 - up))
 }
 
+/** Flexión: cuerpo recto, antebrazos verticales. */
+private val pushup = Demo(
+    2.0, 0.0,
+    listOf("Manos algo más abiertas que los hombros", "Cuerpo en bloque de cabeza a talones", "Codos a unos 45° del cuerpo", "Baja 2 s, sube 1 s"),
+    pose = { p ->
+        val d = keys(p, 0.0 to 0.0, 0.45 to 1.0, 0.55 to 1.0, 0.95 to 0.0)
+        val bl = 72.0 + 14 * d
+        val sh = bl - 40 * d
+        Pose(
+            leftArm = Arm(shoulder = sh, elbow = bl - sh, abd = 12.0), rightArm = Arm(shoulder = sh, elbow = bl - sh, abd = 12.0),
+            left = Leg(), right = Leg(), lean = 0.0, bodyLean = bl, lying = true,
+        )
+    },
+)
+
 /** Biblioteca de demostraciones por id de ejercicio. */
 object Demos {
     private val all: Map<String, Demo> = mapOf(
@@ -284,6 +299,70 @@ object Demos {
                 Pose(
                     left = Leg(), right = Leg(hip = 50 * s(p), knee = 15 + 10 * pos(-s(p))),
                     leftArm = Arm(abd = 45.0), rightArm = Arm(shoulder = -20 * s(p), elbow = 30.0), lean = 2.0,
+                )
+            },
+        ),
+        // ---------- Peso corporal (en el suelo) ----------
+        "ex-pushup" to pushup,
+        "ex-pushup-knees" to Demo(pushup.cycleSeconds, 0.0, listOf("Igual que la flexión pero con las rodillas apoyadas") + pushup.cues, pose = pushup.pose),
+        "ex-plank" to Demo(
+            3.0, 0.0,
+            listOf("Codos bajo los hombros", "Cuerpo recto de cabeza a talones", "Aprieta abdomen y glúteos", "No hundas la cadera"),
+            pose = { p ->
+                val bl = 80.0 + 1.0 * s(p)
+                Pose(
+                    leftArm = Arm(shoulder = bl, elbow = 90.0, abd = 4.0), rightArm = Arm(shoulder = bl, elbow = 90.0, abd = 4.0),
+                    left = Leg(ankle = 0.0), right = Leg(ankle = 0.0), lean = 0.0, bodyLean = bl, lying = true,
+                )
+            },
+        ),
+        "ex-mountain-climber" to Demo(
+            0.9, 0.0,
+            listOf("Posición de flexión, brazos estirados", "Rodilla al pecho alternando", "Cadera baja y estable"),
+            pose = { p ->
+                val l = pos(s(p)).pow(1.2)
+                val r = pos(s(p + 0.5)).pow(1.2)
+                Pose(
+                    leftArm = Arm(shoulder = 72.0, abd = 4.0), rightArm = Arm(shoulder = 72.0, abd = 4.0),
+                    left = Leg(hip = 95 * l, knee = 110 * l), right = Leg(hip = 95 * r, knee = 110 * r),
+                    lean = 0.0, bodyLean = 72.0, lying = true,
+                )
+            },
+        ),
+        "ex-glute-bridge" to Demo(
+            2.6, 0.0,
+            listOf("Tumbado boca arriba, rodillas dobladas", "Empuja con los talones", "Sube la cadera hasta alinear rodillas, cadera y hombros", "Aprieta glúteos 1 s arriba"),
+            pose = { p ->
+                val u = keys(p, 0.0 to 0.0, 0.35 to 1.0, 0.55 to 1.0, 0.95 to 0.0)
+                Pose(
+                    left = Leg(hip = 55 - 65 * u, knee = 145 - 40 * u, ankle = 10.0),
+                    right = Leg(hip = 55 - 65 * u, knee = 145 - 40 * u, ankle = 10.0),
+                    leftArm = Arm(shoulder = -25 * u, abd = 12.0), rightArm = Arm(shoulder = -25 * u, abd = 12.0),
+                    lean = 0.0, bodyLean = -90.0 - 25 * u, lying = true,
+                )
+            },
+        ),
+        "ex-crunch" to Demo(
+            2.0, 0.0,
+            listOf("Rodillas dobladas, pies en el suelo", "Sube solo hasta despegar las escápulas", "No tires del cuello"),
+            pose = { p ->
+                val u = keys(p, 0.0 to 0.0, 0.4 to 1.0, 0.55 to 1.0, 0.95 to 0.0)
+                Pose(
+                    left = Leg(hip = 55.0, knee = 145.0, ankle = 10.0), right = Leg(hip = 55.0, knee = 145.0, ankle = 10.0),
+                    leftArm = Arm(shoulder = 15 + 20 * u, abd = 10.0), rightArm = Arm(shoulder = 15 + 20 * u, abd = 10.0),
+                    lean = 32 * u, bodyLean = -90.0, lying = true,
+                )
+            },
+        ),
+        "ex-calf-stretch" to Demo(
+            3.0, 0.0,
+            listOf("Manos en la pared", "Pierna de atrás estirada y talón en el suelo", "Luego dobla un poco esa rodilla para el sóleo", "30 s por pierna"),
+            pose = { p ->
+                val b = 1.5 * s(p)
+                Pose(
+                    left = Leg(hip = 35.0, knee = 45.0, ankle = 10.0), right = Leg(hip = -28.0 + b, knee = 0.0, ankle = 28.0),
+                    leftArm = Arm(shoulder = 95.0, elbow = 15.0), rightArm = Arm(shoulder = 95.0, elbow = 15.0),
+                    bodyLean = 12.0, lean = 5.0,
                 )
             },
         ),

@@ -75,13 +75,19 @@ data class Pose(
     val pelvisYaw: Double = 0.0,
     /** Altura extra sobre el suelo (saltos), en metros */
     val air: Double = 0.0,
+    /** Ejercicio en el suelo (flexiones, plancha, puente): apoya cualquier parte del cuerpo */
+    val lying: Boolean = false,
 )
 
 enum class Side { LEFT, RIGHT, CENTER }
 
-data class Bone(val a: V3, val b: V3, val side: Side, val width: Float)
+/** Hueso con volumen: cápsula de radio [radius] metros. */
+data class Bone(val a: V3, val b: V3, val side: Side, val width: Float, val radius: Double = 0.05)
 
-data class Body(val bones: List<Bone>, val head: V3, val headR: Double)
+/** Torso: hombros izquierdo/derecho y caderas izquierda/derecha. */
+data class Torso(val lSh: V3, val rSh: V3, val lHip: V3, val rHip: V3)
+
+data class Body(val bones: List<Bone>, val head: V3, val headR: Double, val torso: Torso? = null)
 
 object SkeletonModel {
     private const val THIGH = 0.45
@@ -106,22 +112,22 @@ object SkeletonModel {
             val foot = V3.FWD.flex(l.hip - l.knee + l.ankle).rotY(p.pelvisYaw)
             val toe = ankle + foot * FOOT
             val heel = ankle - foot * 0.05
-            bones += Bone(hipJ, knee, side, 13f)
-            bones += Bone(knee, ankle, side, 11f)
-            bones += Bone(heel, toe, side, 8f)
+            bones += Bone(hipJ, knee, side, 13f, 0.075)
+            bones += Bone(knee, ankle, side, 11f, 0.055)
+            bones += Bone(heel, toe, side, 8f, 0.04)
             return listOf(hipJ, knee, ankle, toe, heel)
         }
 
         val lPts = leg(p.left, -1.0, Side.LEFT)
         val rPts = leg(p.right, 1.0, Side.RIGHT)
-        bones += Bone(lPts[0], rPts[0], Side.CENTER, 12f)
+        bones += Bone(lPts[0], rPts[0], Side.CENTER, 12f, 0.085)
 
         val trunkYaw = -p.pelvisYaw * 0.4
         val spine = V3.UP.flex(-p.lean).rotY(trunkYaw)
         val chest = pelvis + spine * SPINE
-        bones += Bone(pelvis, chest, Side.CENTER, 16f)
+        bones += Bone(pelvis + spine * 0.08, chest - spine * 0.05, Side.CENTER, 16f, 0.10)
         val head = chest + spine * 0.24
-        bones += Bone(chest, chest + spine * 0.12, Side.CENTER, 8f)
+        bones += Bone(chest, chest + spine * 0.12, Side.CENTER, 8f, 0.045)
 
         fun arm(a: Arm, sign: Double, side: Side) {
             val sh = chest + V3(sign * SHOULDER_W, -0.03, 0.0).rotY(trunkYaw)
@@ -129,22 +135,29 @@ object SkeletonModel {
             val elbow = sh + upper * UPPER_ARM
             val fore = V3.DOWN.flex(a.shoulder + a.elbow - p.lean).rotZ(sign * a.abd).rotY(trunkYaw)
             val hand = elbow + fore * FOREARM
-            bones += Bone(sh, elbow, side, 10f)
-            bones += Bone(elbow, hand, side, 9f)
+            bones += Bone(sh, elbow, side, 10f, 0.05)
+            bones += Bone(elbow, hand, side, 9f, 0.042)
+            bones += Bone(hand, hand + fore * 0.06, side, 7f, 0.04)
         }
         val lSh = chest + V3(-SHOULDER_W, -0.03, 0.0).rotY(trunkYaw)
         val rSh = chest + V3(SHOULDER_W, -0.03, 0.0).rotY(trunkYaw)
-        bones += Bone(lSh, rSh, Side.CENTER, 11f)
+        bones += Bone(lSh, rSh, Side.CENTER, 11f, 0.06)
         arm(p.leftArm, -1.0, Side.LEFT)
         arm(p.rightArm, 1.0, Side.RIGHT)
 
         // Inclinación de todo el cuerpo y apoyo en el suelo (y = 0)
         fun t(v: V3) = v.flex(-p.bodyLean)
-        val tb = bones.map { Bone(t(it.a), t(it.b), it.side, it.width) }
+        val tb = bones.map { Bone(t(it.a), t(it.b), it.side, it.width, it.radius) }
         val th = t(head)
-        val footPts = (lPts.drop(2) + rPts.drop(2)).map { t(it) }
-        val minY = footPts.minOf { it.y }
+        val minY = if (p.lying) {
+            // apoyo: la parte más baja de cualquier cápsula o la cabeza
+            minOf(tb.minOf { minOf(it.a.y, it.b.y) - it.radius }, th.y - 0.11)
+        } else {
+            (lPts.drop(2) + rPts.drop(2)).map { t(it) }.minOf { it.y } - 0.04
+        }
         val lift = V3(0.0, -minY + p.air, 0.0)
-        return Body(tb.map { Bone(it.a + lift, it.b + lift, it.side, it.width) }, th + lift, 0.11)
+        fun f(v: V3) = t(v) + lift
+        val torso = Torso(f(lSh), f(rSh), f(lPts[0]), f(rPts[0]))
+        return Body(tb.map { Bone(it.a + lift, it.b + lift, it.side, it.width, it.radius) }, th + lift, 0.11, torso)
     }
 }

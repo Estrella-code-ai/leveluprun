@@ -78,6 +78,12 @@ object DefaultContent {
             "20 m de aceleración progresiva y 30 m a velocidad máxima. Recuperación completa. Velocidad pura.",
             "flying 30m sprint drill"),
         // ---------- Principiante (rango E) ----------
+        ex("mountain-climber", "Escaladores", ExerciseCategory.CORE, Level.BEGINNER, "3 × 20",
+            "Posición de flexión con brazos estirados. Lleva las rodillas al pecho alternando, rápido pero con la cadera estable.",
+            "mountain climbers proper form"),
+        ex("foot-roll", "Rodar la planta del pie", ExerciseCategory.MOBILITY, Level.BEGINNER, "1 min por pie",
+            "Con una pelota de tenis o lacrosse bajo el pie, ruédala desde el talón hasta los dedos presionando suave. Antes y después de correr.",
+            "foot rolling tennis ball plantar fascia"),
         ex("walk-run", "Caminar / trotar alterno", ExerciseCategory.RUN, Level.BEGINNER, "20–30 min",
             "Alterna 1–2 min de trote muy suave con 1–2 min caminando. Debes poder hablar mientras trotas."),
         ex("easy-walk", "Caminata rápida", ExerciseCategory.RUN, Level.BEGINNER, "30 min",

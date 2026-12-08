@@ -37,6 +37,9 @@ data class LiveState(
     val lapStartSeconds: Long = 0,
     val lapStartDistance: Double = 0.0,
     val lastLapPace: Double = 0.0,
+    /** Distancia objetivo de la sesión en metros (0 = libre) */
+    val targetM: Double = 0.0,
+    val targetReached: Boolean = false,
 ) {
     val avgPace: Double get() = if (distanceM > 10) activeSeconds / (distanceM / 1000.0) else 0.0
     val currentPace: Double get() = if (currentSpeed > 0.3) 1000.0 / currentSpeed else 0.0
@@ -58,9 +61,13 @@ class Tracker {
 
     var autoPauseEnabled = true
 
+    /** Objetivo elegido antes de empezar (desde la sesión del día). */
+    var pendingTargetM: Double = 0.0
+
     fun start(type: ActivityType) {
         _state.value = LiveState(
             status = RecStatus.RECORDING, type = type, startTime = System.currentTimeMillis(),
+            targetM = pendingTargetM,
             segments = listOf(emptyList()),
             lastLat = _state.value.lastLat, lastLon = _state.value.lastLon,
         )
@@ -80,6 +87,7 @@ class Tracker {
     }
 
     fun reset() {
+        pendingTargetM = 0.0
         _state.value = LiveState(lastLat = _state.value.lastLat, lastLon = _state.value.lastLon)
     }
 
@@ -93,6 +101,16 @@ class Tracker {
         if (s.status != RecStatus.RECORDING) return
         if (s.autoPaused) return
         _state.value = s.copy(activeSeconds = s.activeSeconds + 1)
+    }
+
+    /** Devuelve true la primera vez que se alcanza la distancia objetivo. */
+    fun checkTarget(): Boolean {
+        val s = _state.value
+        if (s.targetM > 0 && !s.targetReached && s.distanceM >= s.targetM) {
+            _state.value = s.copy(targetReached = true)
+            return true
+        }
+        return false
     }
 
     fun markLap() {

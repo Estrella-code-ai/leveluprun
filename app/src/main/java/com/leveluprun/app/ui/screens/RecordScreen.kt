@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -174,6 +176,50 @@ fun RecordScreen(app: LevelUpApp, onSaved: (String) -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+            }
+            if (live.status == RecStatus.IDLE) {
+                val todayTarget = remember { app.questFor().runKm }
+                var target by remember { mutableStateOf(app.tracker.pendingTargetM) }
+                Text("DISTANCIA OBJETIVO", style = SysLabel, color = Sys.Glow)
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val opts = buildList {
+                        add(0.0)
+                        if (todayTarget > 0) add(todayTarget * 1000)
+                        addAll(listOf(3000.0, 5000.0, 10000.0))
+                    }.distinct()
+                    opts.forEach { m ->
+                        FilterChip(
+                            selected = target == m,
+                            onClick = { target = m; app.tracker.pendingTargetM = m },
+                            label = {
+                                Text(
+                                    when {
+                                        m == 0.0 -> "Libre"
+                                        m == todayTarget * 1000 -> "Hoy: ${"%.1f".format(m / 1000)} km"
+                                        else -> "${(m / 1000).toInt()} km"
+                                    },
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Sys.Gold.copy(alpha = 0.3f)),
+                        )
+                    }
+                }
+            }
+            if (live.targetM > 0) {
+                val frac = (live.distanceM / live.targetM).toFloat().coerceIn(0f, 1f)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (live.targetReached) "✔ DISTANCIA COMPLETA" else "OBJETIVO ${"%.1f".format(live.targetM / 1000)} km",
+                        style = SysLabel, color = if (live.targetReached) Sys.Green else Sys.Gold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("${(frac * 100).toInt()} %", style = SysLabel, color = Sys.Text)
+                }
+                com.leveluprun.app.ui.components.Bar(frac, if (live.targetReached) Sys.Green else Sys.Gold, Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
             }
             Metric("Tiempo", Fmt.duration(live.activeSeconds), modifier = Modifier.fillMaxWidth(), big = true)
             Row(Modifier.fillMaxWidth()) {

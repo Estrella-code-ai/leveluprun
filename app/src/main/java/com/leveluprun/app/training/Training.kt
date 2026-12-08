@@ -79,6 +79,8 @@ data class TrainingState(
     val completedDays: Set<String> = emptySet(),
     /** Ejercicios por defecto que el usuario ha borrado (para no volver a añadirlos). */
     val deletedDefaultIds: Set<String> = emptySet(),
+    /** Repeticiones actuales por ejercicio de peso corporal (las vas subiendo tú) */
+    val bodyweightReps: Map<String, Int> = emptyMap(),
 )
 
 class TrainingRepository(context: Context) {
@@ -123,6 +125,12 @@ class TrainingRepository(context: Context) {
     fun toggleDay(dayId: String) = update {
         it.copy(completedDays = if (dayId in it.completedDays) it.completedDays - dayId else it.completedDays + dayId)
     }
+
+    fun setReps(exerciseId: String, reps: Int) = update {
+        it.copy(bodyweightReps = it.bodyweightReps + (exerciseId to reps.coerceIn(1, 999)))
+    }
+
+    fun markDayDone(dayId: String) = update { it.copy(completedDays = it.completedDays + dayId) }
 
     fun updateDay(planId: String, day: PlanDay) = update { s ->
         s.copy(plans = s.plans.map { p ->

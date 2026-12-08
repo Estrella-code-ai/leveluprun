@@ -107,39 +107,85 @@ fun Demo3DView(demo: Demo, speed: Double, modifier: Modifier = Modifier) {
             )
         }
 
-        // Huesos ordenados por profundidad (lo lejano primero)
-        data class Seg(val a: Offset, val b: Offset, val depth: Double, val side: Side, val w: Float, val scale: Float)
-        val segs = body.bones.mapNotNull { bone ->
-            val pa = cam.project(bone.a) ?: return@mapNotNull null
-            val pb = cam.project(bone.b) ?: return@mapNotNull null
-            Seg(pa.first, pb.first, (pa.second + pb.second) / 2, bone.side, bone.width, ((pa.third + pb.third) / 2).toFloat())
-        }.sortedByDescending { it.depth }
-        val head = cam.project(body.head)
-        var headDrawn = false
-        for (s in segs) {
-            if (!headDrawn && head != null && head.second > s.depth) {
-                drawHead(head.first, (body.headR * head.third).toFloat()); headDrawn = true
-            }
-            val color = when (s.side) {
-                Side.RIGHT -> Sys.Glow
-                Side.LEFT -> Sys.Purple
-                Side.CENTER -> Color(0xFFDDEBFF)
-            }
-            val w = s.w * s.scale / 260f
-            drawLine(color.copy(alpha = 0.18f), s.a, s.b, strokeWidth = w * 3.2f, cap = StrokeCap.Round)
-            drawLine(Color(0xFF0A0F1F), s.a, s.b, strokeWidth = w * 1.6f, cap = StrokeCap.Round)
-            drawLine(color, s.a, s.b, strokeWidth = w * 0.75f, cap = StrokeCap.Round)
-            drawCircle(color, w * 0.55f, s.a)
-            drawCircle(color, w * 0.55f, s.b)
+        // Piezas ordenadas por profundidad (lo lejano primero): cápsulas con volumen + torso
+        val items = ArrayList<Piece>()
+        for (bone in body.bones) {
+            val pa = cam.project(bone.a) ?: continue
+            val pb = cam.project(bone.b) ?: continue
+            items += Piece.Limb(pa.first, pb.first, (pa.second + pb.second) / 2, bone.side,
+                (bone.radius * (pa.third + pb.third) / 2).toFloat())
         }
-        if (!headDrawn && head != null) drawHead(head.first, (body.headR * head.third).toFloat())
+        body.torso?.let { t ->
+            val pts = listOf(t.lSh, t.rSh, t.rHip, t.lHip).map { cam.project(it) }
+            if (pts.all { it != null }) {
+                val ps = pts.map { it!! }
+                items += Piece.Chest(ps.map { it.first }, ps.sumOf { it.second } / 4 + 0.02, (ps.sumOf { it.third } / 4).toFloat())
+            }
+        }
+        cam.project(body.head)?.let { h -> items += Piece.Head(h.first, h.second, (body.headR * h.third).toFloat()) }
+        items.sortByDescending { it.depth }
+        for (it in items) {
+            when (it) {
+                is Piece.Limb -> drawLimb(it)
+                is Piece.Chest -> drawChest(it)
+                is Piece.Head -> drawHead(it.c, it.r)
+            }
+        }
     }
 }
 
+private sealed class Piece(val depth: Double) {
+    class Limb(val a: Offset, val b: Offset, d: Double, val side: Side, val r: Float) : Piece(d)
+    class Chest(val pts: List<Offset>, d: Double, val scale: Float) : Piece(d)
+    class Head(val c: Offset, d: Double, val r: Float) : Piece(d)
+}
+
+private val SkinDark = Color(0xFF0E1630)
+private val RightBase = Color(0xFF1F6FC0)
+private val RightLight = Color(0xFF8FD8FF)
+private val LeftBase = Color(0xFF5A35A8)
+private val LeftLight = Color(0xFFC3A6FF)
+private val CenterBase = Color(0xFF26345A)
+private val CenterLight = Color(0xFF9FB6E8)
+
+/** Cápsula sombreada: contorno oscuro, cuerpo de color, brillo superior y aura. */
+private fun DrawScope.drawLimb(l: Piece.Limb) {
+    val (base, light) = when (l.side) {
+        Side.RIGHT -> RightBase to RightLight
+        Side.LEFT -> LeftBase to LeftLight
+        Side.CENTER -> CenterBase to CenterLight
+    }
+    val w = l.r * 2
+    drawLine(light.copy(alpha = 0.10f), l.a, l.b, strokeWidth = w * 1.9f, cap = StrokeCap.Round)
+    drawLine(SkinDark, l.a, l.b, strokeWidth = w + 4f, cap = StrokeCap.Round)
+    drawLine(base, l.a, l.b, strokeWidth = w, cap = StrokeCap.Round)
+    // brillo desplazado hacia la luz (arriba a la izquierda)
+    val off = Offset(-l.r * 0.28f, -l.r * 0.35f)
+    drawLine(light.copy(alpha = 0.55f), l.a + off, l.b + off, strokeWidth = w * 0.38f, cap = StrokeCap.Round)
+    drawLine(Color.White.copy(alpha = 0.35f), l.a + off * 1.4f, l.b + off * 1.4f, strokeWidth = w * 0.12f, cap = StrokeCap.Round)
+}
+
+private fun DrawScope.drawChest(c: Piece.Chest) {
+    val path = androidx.compose.ui.graphics.Path().apply {
+        moveTo(c.pts[0].x, c.pts[0].y)
+        c.pts.drop(1).forEach { lineTo(it.x, it.y) }
+        close()
+    }
+    val stroke = c.scale * 0.11f
+    drawPath(path, SkinDark, style = Stroke(width = stroke + 4f, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+    drawPath(path, CenterBase, style = Stroke(width = stroke, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+    drawPath(path, Brush.verticalGradient(listOf(Color(0xFF3A4D80), CenterBase)))
+    // línea del "sistema" en el pecho
+    val mid = Offset((c.pts[0].x + c.pts[1].x) / 2, (c.pts[0].y + c.pts[1].y) / 2)
+    val low = Offset((c.pts[2].x + c.pts[3].x) / 2, (c.pts[2].y + c.pts[3].y) / 2)
+    drawLine(Sys.Glow.copy(alpha = 0.7f), mid, mid + (low - mid) * 0.55f, strokeWidth = 2.5f)
+}
+
 private fun DrawScope.drawHead(c: Offset, r: Float) {
-    drawCircle(Brush.radialGradient(listOf(Sys.Blue.copy(alpha = 0.4f), Color.Transparent), c, r * 2.2f), r * 2.2f, c)
-    drawCircle(Color(0xFF0A0F1F), r, c)
-    drawCircle(Sys.Glow, r, c, style = Stroke(r * 0.18f))
+    drawCircle(Brush.radialGradient(listOf(Sys.Blue.copy(alpha = 0.35f), Color.Transparent), c, r * 2.2f), r * 2.2f, c)
+    drawCircle(SkinDark, r + 2f, c)
+    drawCircle(Brush.radialGradient(listOf(Color(0xFF4A5F99), CenterBase), Offset(c.x - r * 0.3f, c.y - r * 0.35f), r * 1.3f), r, c)
+    drawCircle(Sys.Glow.copy(alpha = 0.8f), r, c, style = Stroke(r * 0.08f))
     // ojos brillantes (guiño a los soldados de las sombras)
     drawCircle(Sys.Glow, r * 0.12f, Offset(c.x - r * 0.3f, c.y - r * 0.05f))
     drawCircle(Sys.Glow, r * 0.12f, Offset(c.x + r * 0.3f, c.y - r * 0.05f))
