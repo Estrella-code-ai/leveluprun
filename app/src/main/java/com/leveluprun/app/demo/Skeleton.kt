@@ -87,7 +87,14 @@ data class Bone(val a: V3, val b: V3, val side: Side, val width: Float, val radi
 /** Torso: hombros izquierdo/derecho y caderas izquierda/derecha. */
 data class Torso(val lSh: V3, val rSh: V3, val lHip: V3, val rHip: V3)
 
-data class Body(val bones: List<Bone>, val head: V3, val headR: Double, val torso: Torso? = null)
+data class Body(
+    val bones: List<Bone>,
+    val head: V3,
+    val headR: Double,
+    val torso: Torso? = null,
+    /** Articulaciones con nombre (lHip, lKnee, lAnkle, lToe, lHeel, lSh, lElbow, lWrist, lHand, pelvis, chest, neck, head…) */
+    val joints: Map<String, V3> = emptyMap(),
+)
 
 object SkeletonModel {
     private const val THIGH = 0.45
@@ -101,6 +108,7 @@ object SkeletonModel {
 
     fun build(p: Pose): Body {
         val bones = ArrayList<Bone>()
+        val j = HashMap<String, V3>()
         val pelvis = V3(0.0, 0.0, 0.0)
 
         fun leg(l: Leg, sign: Double, side: Side): List<V3> {
@@ -112,6 +120,8 @@ object SkeletonModel {
             val foot = V3.FWD.flex(l.hip - l.knee + l.ankle).rotY(p.pelvisYaw)
             val toe = ankle + foot * FOOT
             val heel = ankle - foot * 0.05
+            val pre = if (sign < 0) "l" else "r"
+            j[pre + "Hip"] = hipJ; j[pre + "Knee"] = knee; j[pre + "Ankle"] = ankle; j[pre + "Toe"] = toe; j[pre + "Heel"] = heel
             bones += Bone(hipJ, knee, side, 13f, 0.075)
             bones += Bone(knee, ankle, side, 11f, 0.055)
             bones += Bone(heel, toe, side, 8f, 0.04)
@@ -127,6 +137,8 @@ object SkeletonModel {
         val chest = pelvis + spine * SPINE
         bones += Bone(pelvis + spine * 0.08, chest - spine * 0.05, Side.CENTER, 16f, 0.10)
         val head = chest + spine * 0.24
+        j["pelvis"] = pelvis; j["chest"] = chest; j["neck"] = chest + spine * 0.13; j["head"] = head
+        j["spineTop"] = chest + spine * 0.06
         bones += Bone(chest, chest + spine * 0.12, Side.CENTER, 8f, 0.045)
 
         fun arm(a: Arm, sign: Double, side: Side) {
@@ -135,6 +147,8 @@ object SkeletonModel {
             val elbow = sh + upper * UPPER_ARM
             val fore = V3.DOWN.flex(a.shoulder + a.elbow - p.lean).rotZ(sign * a.abd).rotY(trunkYaw)
             val hand = elbow + fore * FOREARM
+            val pre = if (sign < 0) "l" else "r"
+            j[pre + "Sh"] = sh; j[pre + "Elbow"] = elbow; j[pre + "Wrist"] = hand; j[pre + "Hand"] = hand + fore * 0.09
             bones += Bone(sh, elbow, side, 10f, 0.05)
             bones += Bone(elbow, hand, side, 9f, 0.042)
             bones += Bone(hand, hand + fore * 0.06, side, 7f, 0.04)
@@ -158,6 +172,6 @@ object SkeletonModel {
         val lift = V3(0.0, -minY + p.air, 0.0)
         fun f(v: V3) = t(v) + lift
         val torso = Torso(f(lSh), f(rSh), f(lPts[0]), f(rPts[0]))
-        return Body(tb.map { Bone(it.a + lift, it.b + lift, it.side, it.width, it.radius) }, th + lift, 0.11, torso)
+        return Body(tb.map { Bone(it.a + lift, it.b + lift, it.side, it.width, it.radius) }, th + lift, 0.11, torso, j.mapValues { f(it.value) })
     }
 }
