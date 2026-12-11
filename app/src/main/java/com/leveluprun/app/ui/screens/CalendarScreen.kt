@@ -225,6 +225,8 @@ private fun DayDetail(app: LevelUpApp, date: LocalDate, onDismiss: () -> Unit) {
     val type = app.schedule.typeFor(date, schedule)
     val quest = remember(date, schedule, trainingState) { runCatching { app.questFor(date) }.getOrNull() }
     var changing by remember { mutableStateOf(false) }
+    var swapping by remember { mutableStateOf(false) }
+    val profile by app.profile.profile.collectAsState()
     val title = date.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", es)).replaceFirstChar { it.uppercase() }
     if (changing) {
         TypePicker(
@@ -233,6 +235,10 @@ private fun DayDetail(app: LevelUpApp, date: LocalDate, onDismiss: () -> Unit) {
             onPick = { app.schedule.setDate(date, it); changing = false },
             onDismiss = { changing = false },
         )
+        return
+    }
+    if (swapping) {
+        SwapPicker(app, date, onPick = { other -> app.swapDays(date, other); swapping = false; onDismiss() }, onDismiss = { swapping = false })
         return
     }
     AlertDialog(
@@ -251,6 +257,10 @@ private fun DayDetail(app: LevelUpApp, date: LocalDate, onDismiss: () -> Unit) {
                 } else {
                     if (quest.focus.isNotBlank()) Text(quest.focus, color = Sys.Glow, fontSize = 13.sp)
                     if (quest.runKm > 0) Text("🏃 Distancia objetivo: ${String.format(Locale.US, "%.1f", quest.runKm)} km", color = Sys.Text, fontWeight = FontWeight.Bold)
+                    if (quest.paceGoal > 0) Text(
+                        "🎯 Ritmo objetivo: ${com.leveluprun.app.training.Paces.fmt(quest.paceGoal)} /km" + (quest.paceZone?.let { " (${it.label.lowercase()})" } ?: ""),
+                        color = Sys.Gold, fontWeight = FontWeight.Bold,
+                    )
                     quest.items.forEach { it2 ->
                         val amount = when {
                             it2.reps > 0 -> "${it2.target} × ${it2.reps} ${it2.repsUnit}"
@@ -263,10 +273,59 @@ private fun DayDetail(app: LevelUpApp, date: LocalDate, onDismiss: () -> Unit) {
                         }
                     }
                     if (quest.items.isEmpty() && quest.runKm <= 0) Muted("Descanso: deja que el cuerpo se adapte. Paseo o movilidad suave si te apetece.")
+                    val raceEve = trainingState.race?.date == date.plusDays(1).toString()
+                    com.leveluprun.app.training.Nutrition.forQuest(quest, profile.weightKg, raceEve)?.let { adv ->
+                        Spacer(Modifier.height(6.dp))
+                        Text("🍽 ${adv.headline}", color = Sys.Green, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        adv.sections.forEach { sec ->
+                            Text(sec.title, color = Sys.Green, fontSize = 12.sp)
+                            sec.lines.forEach { Text("• $it", color = Sys.Muted, fontSize = 11.sp) }
+                        }
+                    }
                 }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("CERRAR") } },
-        dismissButton = { TextButton(onClick = { changing = true }) { Text("CAMBIAR TIPO", color = Sys.Muted) } },
+        dismissButton = {
+            Row {
+                if (type != DayType.RACE) TextButton(onClick = { swapping = true }) { Text("INTERCAMBIAR", color = Sys.Glow) }
+                TextButton(onClick = { changing = true }) { Text("CAMBIAR TIPO", color = Sys.Muted) }
+            }
+        },
+    )
+}
+
+/** Elige con qué día intercambiar el entrenamiento (p. ej. pasar la carrera de hoy al día de descanso). */
+@Composable
+private fun SwapPicker(app: LevelUpApp, date: LocalDate, onPick: (LocalDate) -> Unit, onDismiss: () -> Unit) {
+    val schedule by app.schedule.state.collectAsState()
+    val type = app.schedule.typeFor(date, schedule)
+    val fmt = java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", es)
+    val days = (-3..14).map { date.plusDays(it.toLong()) }
+        .filter { it != date && !it.isBefore(LocalDate.now()) }
+        .filter { app.schedule.typeFor(it, schedule) != DayType.RACE && app.schedule.typeFor(it, schedule) != type }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Sys.PanelAlt,
+        title = { Text("Intercambiar ${type.emoji} ${type.label} con…", color = Sys.Text, fontSize = 16.sp) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Muted("El entrenamiento de ${date.format(fmt)} pasa al día que elijas, y lo de ese día pasa aquí.")
+                days.forEach { d ->
+                    val t = app.schedule.typeFor(d, schedule)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(d) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(d.format(fmt).replaceFirstChar { it.uppercase() }, color = Sys.Text, modifier = Modifier.width(110.dp))
+                        Text("${t.emoji} ${t.label}", color = dayTypeColor(t), fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("CANCELAR") } },
     )
 }

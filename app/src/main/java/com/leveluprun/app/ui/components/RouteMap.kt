@@ -37,6 +37,8 @@ fun RouteMap(
     current: Pair<Double, Double>? = null,
     highlight: List<Pair<Double, Double>> = emptyList(),
     darkTiles: Boolean = true,
+    /** Ruta propuesta a seguir (línea discontinua dorada) */
+    guide: List<Pair<Double, Double>> = emptyList(),
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -77,6 +79,17 @@ fun RouteMap(
         holder.marker = null
 
         val all = ArrayList<GeoPoint>()
+        if (guide.size >= 2) {
+            val gp = guide.map { GeoPoint(it.first, it.second) }
+            if (segments.all { it.size < 2 }) all.addAll(gp)
+            holder.lines += Polyline(map).apply {
+                setPoints(gp)
+                outlinePaint.color = AColor.parseColor("#CCFFC94D")
+                outlinePaint.strokeWidth = 9f
+                outlinePaint.strokeCap = Paint.Cap.ROUND
+                outlinePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(24f, 16f), 0f)
+            }
+        }
         for (seg in segments) {
             if (seg.size < 2) continue
             val pts = seg.map { GeoPoint(it.first, it.second) }

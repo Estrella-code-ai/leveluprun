@@ -40,6 +40,13 @@ data class LiveState(
     /** Distancia objetivo de la sesión en metros (0 = libre) */
     val targetM: Double = 0.0,
     val targetReached: Boolean = false,
+    /** Ritmo objetivo del día (s/km, 0 = ninguno) */
+    val paceGoal: Int = 0,
+    /** Entrenamiento guiado en curso */
+    val workout: WorkoutLive? = null,
+    /** Ida y vuelta: avisar de dar la vuelta a mitad de la distancia objetivo */
+    val outAndBack: Boolean = false,
+    val turnedAround: Boolean = false,
 ) {
     val avgPace: Double get() = if (distanceM > 10) activeSeconds / (distanceM / 1000.0) else 0.0
     val currentPace: Double get() = if (currentSpeed > 0.3) 1000.0 / currentSpeed else 0.0
@@ -63,16 +70,32 @@ class Tracker {
 
     /** Objetivo elegido antes de empezar (desde la sesión del día). */
     var pendingTargetM: Double = 0.0
+    /** Entrenamiento guiado y ritmos elegidos antes de empezar */
+    var pendingWorkout: com.leveluprun.app.training.Workout? = null
+    var pendingPaces: com.leveluprun.app.training.PaceSet? = null
+    var pendingPaceGoal: Int = 0
+    var pendingOutAndBack: Boolean = false
+    /** Ruta propuesta que se dibuja en el mapa mientras corres */
+    private val _guide = MutableStateFlow<List<Pair<Double, Double>>>(emptyList())
+    val guide: StateFlow<List<Pair<Double, Double>>> = _guide.asStateFlow()
+    fun setGuide(points: List<Pair<Double, Double>>) { _guide.value = points }
+
+    private var coach: WorkoutCoach? = null
+    private var coachClock = 0
 
     fun start(type: ActivityType) {
         _state.value = LiveState(
             status = RecStatus.RECORDING, type = type, startTime = System.currentTimeMillis(),
             targetM = pendingTargetM,
+            paceGoal = pendingPaceGoal,
+            outAndBack = pendingOutAndBack && pendingTargetM > 0,
             segments = listOf(emptyList()),
             lastLat = _state.value.lastLat, lastLon = _state.value.lastLon,
         )
         lastAltRef = Double.NaN
         recentSpeeds.clear()
+        coach = pendingWorkout?.let { WorkoutCoach(it, pendingPaces) }
+        coachClock = 0
     }
 
     fun pause() {
@@ -88,6 +111,11 @@ class Tracker {
 
     fun reset() {
         pendingTargetM = 0.0
+        pendingWorkout = null
+        pendingPaces = null
+        pendingPaceGoal = 0
+        pendingOutAndBack = false
+        coach = null
         _state.value = LiveState(lastLat = _state.value.lastLat, lastLon = _state.value.lastLon)
     }
 
@@ -95,13 +123,36 @@ class Tracker {
         if (_state.value.hr != bpm) _state.value = _state.value.copy(hr = bpm)
     }
 
-    /** Llamado cada segundo. Devuelve true si se ha completado un nuevo km (para el aviso de voz). */
-    fun tick() {
+    /** Llamado cada segundo. Devuelve los avisos de voz del entrenamiento guiado. */
+    fun tick(): List<Cue> {
         val s = _state.value
-        if (s.status != RecStatus.RECORDING) return
-        if (s.autoPaused) return
-        _state.value = s.copy(activeSeconds = s.activeSeconds + 1)
+        if (s.status != RecStatus.RECORDING) return emptyList()
+        var cues: List<Cue> = emptyList()
+        var next = s
+        coach?.let { c ->
+            coachClock++
+            val (live, cs) = c.update(coachClock, s.distanceM)
+            cues = cs
+            next = next.copy(workout = live)
+        }
+        if (!s.autoPaused) next = next.copy(activeSeconds = s.activeSeconds + 1)
+        _state.value = next
+        return cues
     }
+
+    /** True cuando toca dar la vuelta (ida y vuelta). */
+    fun checkTurnaround(): Boolean {
+        val s = _state.value
+        if (s.outAndBack && !s.turnedAround && s.targetM > 0 && s.distanceM >= s.targetM / 2) {
+            _state.value = s.copy(turnedAround = true)
+            return true
+        }
+        return false
+    }
+
+    /** True si el entrenamiento guiado está en una serie o descanso (para no mezclar avisos por km). */
+    val inIntervals: Boolean
+        get() = _state.value.workout?.let { !it.finished && (it.kind == com.leveluprun.app.training.StepKind.WORK || it.kind == com.leveluprun.app.training.StepKind.RECOVER) } == true
 
     /** Devuelve true la primera vez que se alcanza la distancia objetivo. */
     fun checkTarget(): Boolean {

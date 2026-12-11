@@ -59,6 +59,8 @@ data class PlanDay(
     val minutes: Int = 0,
     /** Distancia objetivo en km (0 = se calcula a partir de los minutos) */
     val km: Double = 0.0,
+    /** Entrenamiento estructurado (series, sprints, tempo) guiado por voz */
+    val workout: Workout? = null,
 )
 
 @Serializable
@@ -73,6 +75,8 @@ data class TrainingPlan(
     val weeks: List<PlanWeek>,
     /** Si tiene fecha de inicio (lunes ISO), cada semana del plan cae en una semana real del calendario */
     val startDate: String? = null,
+    /** Versión del generador (para regenerar planes antiguos con las mejoras nuevas) */
+    val version: Int = 1,
 )
 
 @Serializable
@@ -81,6 +85,10 @@ data class RaceGoal(
     /** Fecha ISO */
     val date: String,
     val distanceKm: Double,
+    /** Tiempo objetivo en segundos (0 = solo terminarla) */
+    val targetSeconds: Int = 0,
+    /** VDOT estimado al crear el plan (punto de partida de la progresión de ritmos) */
+    val startVdot: Double = 0.0,
 )
 
 @Serializable

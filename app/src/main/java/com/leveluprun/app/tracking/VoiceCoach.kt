@@ -18,8 +18,8 @@ class VoiceCoach(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
-    fun say(text: String) {
-        if (ready) tts.speak(text, TextToSpeech.QUEUE_ADD, null, text.hashCode().toString())
+    fun say(text: String, flush: Boolean = false) {
+        if (ready) tts.speak(text, if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, text.hashCode().toString())
     }
 
     fun shutdown() {

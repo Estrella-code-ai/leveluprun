@@ -117,8 +117,8 @@ class TrackingService : android.app.Service(), LocationListener {
         return START_STICKY
     }
 
-    private fun speak(text: String) {
-        if (app.profile.profile.value.voiceEnabled) voice?.say(text)
+    private fun speak(text: String, flush: Boolean = false) {
+        if (app.profile.profile.value.voiceEnabled) voice?.say(text, flush)
     }
 
     private fun goForeground() {
@@ -188,8 +188,12 @@ class TrackingService : android.app.Service(), LocationListener {
                 delay(1000)
                 val tracker = app.tracker
                 tracker.setHr(app.heartRate.currentBpm())
-                tracker.tick()
-                checkVoiceCue()
+                // el entrenamiento guiado habla siempre (aunque los avisos por km estén desactivados)
+                tracker.tick().forEach { c -> speak(c.text, c.flush) }
+                if (tracker.checkTurnaround()) {
+                    speak("Mitad de la distancia: ${"%.1f".format(java.util.Locale("es", "ES"), tracker.state.value.targetM / 2000)} kilómetros. Da la vuelta y regresa por el mismo camino.", flush = true)
+                }
+                if (!tracker.inIntervals) checkVoiceCue()
                 if (tracker.checkTarget()) {
                     speak("¡Objetivo cumplido! Has completado ${"%.1f".format(java.util.Locale("es", "ES"), tracker.state.value.targetM / 1000)} kilómetros. Misión de carrera superada.")
                 }
@@ -220,8 +224,9 @@ class TrackingService : android.app.Service(), LocationListener {
             sb.append("Ritmo del tramo ${VoiceCoach.spokenPace(lapPace)}. ")
             sb.append("Ritmo medio ${VoiceCoach.spokenPace(s.avgPace)}. ")
             if (s.hr > 0) sb.append("Pulso ${s.hr}. ")
-            val target = profile.targetPaceSecPerKm
+            val target = if (s.paceGoal > 0) s.paceGoal else profile.targetPaceSecPerKm
             if (target > 0 && lapPace > 0) {
+                if (s.paceGoal > 0) sb.append("Objetivo de hoy ${VoiceCoach.spokenPace(target.toDouble())}. ")
                 val diff = lapPace - target
                 when {
                     diff > 15 -> sb.append("Vas ${diff.toInt()} segundos más lento que tu objetivo. ¡Acelera, cazador!")

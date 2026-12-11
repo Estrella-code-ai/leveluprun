@@ -74,7 +74,7 @@ fun dayTypeColor(t: DayType): Color = when (t) {
 
 /** Entrenamiento guiado del día: ejercicios en orden, series, repeticiones y carrera con distancia objetivo. */
 @Composable
-fun SessionScreen(app: LevelUpApp, onRun: () -> Unit, onBack: () -> Unit) {
+fun SessionScreen(app: LevelUpApp, onRun: () -> Unit, onBack: () -> Unit, onRoutes: () -> Unit = {}) {
     val player by app.system.state.collectAsState()
     val training by app.training.state.collectAsState()
     val schedule by app.schedule.state.collectAsState()
@@ -121,6 +121,19 @@ fun SessionScreen(app: LevelUpApp, onRun: () -> Unit, onBack: () -> Unit) {
                         )
                     }
                 }
+                if (quest.dayType != DayType.REST && quest.dayType != DayType.RACE) {
+                    val rest = remember(schedule) { app.nextRestDay() }
+                    if (rest != null) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(onClick = { app.swapDays(LocalDate.now(), rest) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                "HOY NO PUEDO: CAMBIAR CON EL DESCANSO DEL " +
+                                    rest.format(DateTimeFormatter.ofPattern("EEEE d", Locale("es", "ES"))).uppercase(),
+                                style = SysLabel, color = Sys.Text, fontSize = 11.sp,
+                            )
+                        }
+                    }
+                }
             }
         }
         if (quest.dayType == DayType.REST) {
@@ -134,7 +147,12 @@ fun SessionScreen(app: LevelUpApp, onRun: () -> Unit, onBack: () -> Unit) {
             }
         }
         items(quest.items, key = { it.id }) { item ->
-            SessionItemCard(app, item, p.counts[item.id] ?: 0, app.system.isDone(item, p, todayKm, quest), todayKm, quest.runKm, onRun)
+            SessionItemCard(app, item, p.counts[item.id] ?: 0, app.system.isDone(item, p, todayKm, quest), todayKm, quest, onRun, onRoutes)
+        }
+        item {
+            val profile by app.profile.profile.collectAsState()
+            val raceEve = training.race?.date == LocalDate.now().plusDays(1).toString()
+            NutritionCard(com.leveluprun.app.training.Nutrition.forQuest(quest, profile.weightKg, raceEve), profile.weightKg)
         }
         item {
             Muted("Cada serie que marques cuenta para la misión diaria. Los km se suman solos al guardar la carrera.")
@@ -144,8 +162,10 @@ fun SessionScreen(app: LevelUpApp, onRun: () -> Unit, onBack: () -> Unit) {
 
 @Composable
 private fun SessionItemCard(
-    app: LevelUpApp, item: QuestItem, count: Int, done: Boolean, todayKm: Double, runKm: Double, onRun: () -> Unit,
+    app: LevelUpApp, item: QuestItem, count: Int, done: Boolean, todayKm: Double, quest: com.leveluprun.app.system.DailyQuest,
+    onRun: () -> Unit, onRoutes: () -> Unit,
 ) {
+    val runKm = quest.runKm
     val training by app.training.state.collectAsState()
     val ex = item.exerciseId?.let { id -> training.exercises.firstOrNull { it.id == id } }
     val accent = when {
@@ -185,15 +205,31 @@ private fun SessionItemCard(
                     if (done) "Distancia completa. ¡Bien hecho, cazador!" else "Te faltan %.2f km".format((runKm - todayKm).coerceAtLeast(0.0)),
                     color = if (done) Sys.Green else Sys.Muted, fontSize = 13.sp,
                 )
+                if (quest.paceGoal > 0) {
+                    Text(
+                        "🎯 Ritmo objetivo: ${com.leveluprun.app.training.Paces.fmt(quest.paceGoal)} /km" +
+                            (quest.paceZone?.let { " (${it.label.lowercase()})" } ?: ""),
+                        color = Sys.Gold, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                quest.workout?.takeIf { it.steps.size > 1 }?.let { w ->
+                    Text("🎧 Guiado por voz: ${w.describe(app.pacesFor())}", color = Sys.Text, fontSize = 13.sp)
+                }
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = {
                         app.tracker.pendingTargetM = ((runKm - todayKm).coerceAtLeast(0.5)) * 1000
+                        app.tracker.pendingWorkout = if (done) null else quest.workout
+                        app.tracker.pendingPaces = app.pacesFor()
+                        app.tracker.pendingPaceGoal = quest.paceGoal
                         onRun()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Sys.Blue),
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(if (done) "CORRER MÁS" else "IR A CORRER", style = SysLabel, color = Color.Black) }
+                OutlinedButton(onClick = onRoutes, modifier = Modifier.fillMaxWidth()) {
+                    Text("🗺 PROPONER RUTA DE ${"%.1f".format((runKm - todayKm).coerceAtLeast(0.5))} KM", style = SysLabel, color = Sys.Gold)
+                }
             }
             QuestKind.BODYWEIGHT -> {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
@@ -267,5 +303,21 @@ private fun RestTimer(seconds: Int) {
     OutlinedButton(onClick = { left = seconds; running = true }) {
         Icon(Icons.Filled.Timer, null, tint = Sys.Glow)
         Text(if (running) "  DESCANSO: ${left}s" else "  DESCANSO ${seconds}s", style = SysLabel, color = Sys.Text)
+    }
+}
+
+/** Qué comer antes y después en los días de correr. */
+@Composable
+fun NutritionCard(advice: com.leveluprun.app.training.Nutrition.Advice?, weightKg: Double) {
+    if (advice == null) return
+    SystemWindow("Nutrición del día", accent = Sys.Green) {
+        Text(advice.headline, color = Sys.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        advice.sections.forEach { sec ->
+            Spacer(Modifier.height(6.dp))
+            Text(sec.title.uppercase(), style = SysLabel, color = Sys.Green)
+            sec.lines.forEach { Text("• $it", color = Sys.Text, fontSize = 13.sp) }
+        }
+        Spacer(Modifier.height(6.dp))
+        Muted("Calculado para ${"%.0f".format(weightKg)} kg (cámbialo en Ajustes). ${com.leveluprun.app.training.Nutrition.DISCLAIMER}")
     }
 }

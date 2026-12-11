@@ -240,6 +240,13 @@ private fun DailyQuestWindow(app: LevelUpApp, onSession: () -> Unit) {
     SystemWindow("Misión diaria: preparación para volverse fuerte", accent = color) {
         Text("Hoy: ${quest.dayType.emoji} ${quest.dayType.label}", color = color, fontWeight = FontWeight.Black, fontSize = 18.sp)
         Muted(quest.focus)
+        if (quest.paceGoal > 0) {
+            Text(
+                "🎯 ${"%.1f".format(quest.runKm)} km a ${com.leveluprun.app.training.Paces.fmt(quest.paceGoal)} /km" +
+                    (quest.workout?.takeIf { it.workCount > 0 }?.let { " · ${it.title}" } ?: ""),
+                color = Sys.Gold, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+            )
+        }
         Spacer(Modifier.height(6.dp))
         quest.items.forEach { item ->
             val done = app.system.isDone(item, p, todayKm, quest)

@@ -84,6 +84,11 @@ data class DailyQuest(
     val runKm: Double,
     /** Sesión del plan que se completa al cumplir la distancia */
     val planDayId: String? = null,
+    /** Ritmo objetivo principal del día (s/km, 0 = sin objetivo) */
+    val paceGoal: Int = 0,
+    val paceZone: com.leveluprun.app.training.PaceZone? = null,
+    /** Entrenamiento guiado por voz del día */
+    val workout: com.leveluprun.app.training.Workout? = null,
 )
 
 sealed class SystemEvent {

@@ -61,7 +61,10 @@ object DailyPlanner {
         return runs.getOrNull(nth)?.let { week to it }
     }
 
-    fun build(date: LocalDate, type: DayType, tier: Int, training: TrainingState, typeOf: (LocalDate) -> DayType = { type }): DailyQuest {
+    fun build(
+        date: LocalDate, type: DayType, tier: Int, training: TrainingState,
+        typeOf: (LocalDate) -> DayType = { type }, paces: PaceSet? = null,
+    ): DailyQuest {
         val sets = 2 + (tier + 1) / 2          // 2,3,3,4,4,5
         val strides = 4 + tier                 // 4..9
         val rot = date.dayOfYear % 3
@@ -76,6 +79,12 @@ object DailyPlanner {
                 // Distancia objetivo: la del plan, o el tiempo de carrera a tu ritmo suave (redondeado a 0,5 km)
                 val km = next?.second?.km?.takeIf { it > 0 }
                     ?: max(1.0, ((minutes * 0.75) / easyPace[tier] * 2).roundToInt() / 2.0)
+                val workout = next?.second?.workout ?: Workout.easy(km)
+                val zone = workout.mainZone
+                val pace = paces?.of(zone) ?: 0
+                val runDetail = (next?.second?.details ?: "Carrera continua suave (puedes hablar)") +
+                    (if (pace > 0) "\nRitmo objetivo (${zone.label.lowercase()}): ${Paces.fmt(pace)} /km" else "") +
+                    (if (workout.steps.size > 1) "\nGuiado por voz: ${workout.describe(paces)}" else "")
                 val warm = when (rot) {
                     0 -> listOf(drill("ankling", "Skipping bajo (20 m)", sets), drill("a-skip", "Skipping A (20 m)", sets),
                         drill("butt-kicks", "Talones al glúteo (20 m)", sets))
@@ -91,14 +100,15 @@ object DailyPlanner {
                     items = listOf(
                         QuestItem("warmup", "Calentamiento: 5 min trote muy suave + movilidad", 1, "hecho", 1, "ex-hip-mob", QuestKind.WARMUP),
                     ) + warm + listOf(
-                        QuestItem("run", "Carrera", 1, "", 1, null, QuestKind.RUN,
-                            detail = next?.second?.let { d -> d.details.lines().let { l -> if (l.size >= 3) l[1] else d.details } }
-                                ?: "Carrera continua suave (puedes hablar)"),
+                        QuestItem("run", workout.title.ifBlank { "Carrera" }, 1, "", 1, null, QuestKind.RUN, detail = runDetail),
                         drill("strides", "Rectas progresivas (80 m) al terminar", strides, "rectas"),
                         QuestItem("cooldown", "Vuelta a la calma: 5 min caminando + estirar gemelos", 1, "hecho", 1, "ex-calf-stretch", QuestKind.WARMUP),
                     ),
                     runKm = km,
                     planDayId = next?.second?.id,
+                    paceGoal = pace,
+                    paceZone = zone,
+                    workout = workout,
                 )
             }
             DayType.TECH -> DailyQuest(
@@ -143,6 +153,7 @@ object DailyPlanner {
             DayType.RACE -> {
                 val race = training.race
                 val km = race?.distanceKm ?: 10.0
+                val pace = paces?.race ?: 0
                 DailyQuest(
                     dayType = type,
                     focus = race?.name ?: "Carrera",
@@ -151,10 +162,14 @@ object DailyPlanner {
                         drill("a-skip", "Skipping A (20 m)", 2),
                         drill("strides", "Rectas progresivas (80 m)", 3, "rectas"),
                         QuestItem("run", "¡Carrera!", 1, "", 1, null, QuestKind.RUN,
-                            detail = "Sal controlado, mantén en la mitad y aprieta al final. Disfrútala."),
+                            detail = "Sal controlado, mantén en la mitad y aprieta al final. Disfrútala." +
+                                if (pace > 0) "\nRitmo objetivo: ${Paces.fmt(pace)} /km" + (race?.targetSeconds?.takeIf { it > 0 }?.let { " (meta ${Paces.fmtTime(it)})" } ?: "") else ""),
                     ),
                     runKm = km,
                     planDayId = "race-day",
+                    paceGoal = pace,
+                    paceZone = PaceZone.RACE,
+                    workout = Workout(race?.name ?: "Carrera", listOf(WorkoutStep(StepKind.RUN, distanceM = km * 1000, zone = PaceZone.RACE))),
                 )
             }
             DayType.REST -> DailyQuest(

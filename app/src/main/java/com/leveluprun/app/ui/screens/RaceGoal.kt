@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -73,6 +74,17 @@ fun RaceGoalCard(app: LevelUpApp, compact: Boolean = false) {
             val days = ChronoUnit.DAYS.between(LocalDate.now(), date)
             Text("🏁 ${race.name}", color = Sys.Text, fontWeight = FontWeight.Black, fontSize = 18.sp)
             Text("${RacePlanner.label(race.distanceKm)} · ${date.format(esFmt)}", color = Sys.Muted, fontSize = 13.sp)
+            val P = com.leveluprun.app.training.Paces
+            if (race.targetSeconds > 0) {
+                Text(
+                    "🎯 Objetivo ${P.fmtTime(race.targetSeconds)} · ${P.fmt((race.targetSeconds / race.distanceKm).toInt())} /km",
+                    color = Sys.Gold, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                )
+            }
+            if (!compact) {
+                val pred = remember(training) { P.raceSeconds(app.currentVdot(), race.distanceKm * 1000).toInt() }
+                Muted("Con tu forma actual: ~${P.fmtTime(pred)} (${P.fmt((pred / race.distanceKm).toInt())} /km)")
+            }
             Text(
                 when {
                     days > 1 -> "Faltan $days días"
@@ -93,7 +105,7 @@ fun RaceGoalCard(app: LevelUpApp, compact: Boolean = false) {
     }
 
     if (editing) {
-        RaceDialog(race, onDismiss = { editing = false }) { r ->
+        RaceDialog(race, app.currentVdot(), onDismiss = { editing = false }) { r ->
             warning = app.setRace(r)
             editing = false
         }
@@ -102,7 +114,12 @@ fun RaceGoalCard(app: LevelUpApp, compact: Boolean = false) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RaceDialog(current: RaceGoal?, onDismiss: () -> Unit, onSave: (RaceGoal) -> Unit) {
+private fun RaceDialog(current: RaceGoal?, vdot: Double, onDismiss: () -> Unit, onSave: (RaceGoal) -> Unit) {
+    val P = com.leveluprun.app.training.Paces
+    val t0 = current?.targetSeconds ?: 0
+    var hh by remember { mutableStateOf(if (t0 > 0) "${t0 / 3600}" else "") }
+    var mm by remember { mutableStateOf(if (t0 > 0) "${(t0 % 3600) / 60}" else "") }
+    var ss by remember { mutableStateOf(if (t0 > 0) "${t0 % 60}" else "") }
     var name by remember { mutableStateOf(current?.name ?: "Mi carrera") }
     var distance by remember { mutableStateOf(current?.distanceKm ?: 10.0) }
     var custom by remember { mutableStateOf("") }
@@ -115,7 +132,7 @@ private fun RaceDialog(current: RaceGoal?, onDismiss: () -> Unit, onSave: (RaceG
         containerColor = Sys.PanelAlt,
         title = { Text("[ SISTEMA ] Nueva carrera objetivo", style = SysLabel, color = Sys.Red) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Nombre de la carrera") }, singleLine = true)
                 Text("Distancia", color = Sys.Text)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -138,13 +155,27 @@ private fun RaceDialog(current: RaceGoal?, onDismiss: () -> Unit, onSave: (RaceG
                 OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) {
                     Text(date.format(esFmt).replaceFirstChar { it.uppercase() })
                 }
+                Text("Tiempo objetivo (opcional)", color = Sys.Text)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    val ko = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    OutlinedTextField(hh, { hh = it.filter { c -> c.isDigit() }.take(2) }, label = { Text("h") }, singleLine = true, keyboardOptions = ko, modifier = Modifier.weight(1f))
+                    OutlinedTextField(mm, { mm = it.filter { c -> c.isDigit() }.take(2) }, label = { Text("min") }, singleLine = true, keyboardOptions = ko, modifier = Modifier.weight(1f))
+                    OutlinedTextField(ss, { ss = it.filter { c -> c.isDigit() }.take(2) }, label = { Text("s") }, singleLine = true, keyboardOptions = ko, modifier = Modifier.weight(1f))
+                }
+                val target = (hh.toIntOrNull() ?: 0) * 3600 + (mm.toIntOrNull() ?: 0) * 60 + (ss.toIntOrNull() ?: 0)
+                val pred = P.raceSeconds(vdot, distance * 1000).toInt()
+                if (target > 0 && distance > 0) {
+                    Text("= ${P.fmt((target / distance).toInt())} /km", color = Sys.Gold, fontWeight = FontWeight.Bold)
+                }
+                Muted("Con tu forma actual harías ~${P.fmtTime(pred)}. Con objetivo, los ritmos de cada día van subiendo hasta el de carrera y, si es exigente, se añade una segunda sesión de calidad.")
                 val weeks = ChronoUnit.WEEKS.between(LocalDate.now(), date)
                 Muted("$weeks semanas de preparación. El plan se adapta a tu tirada más larga reciente y a tus días de carrera del calendario.")
             }
         },
         confirmButton = {
             TextButton(enabled = distance > 0 && date.isAfter(LocalDate.now().minusDays(1)), onClick = {
-                onSave(RaceGoal(name.ifBlank { "Mi carrera" }, date.toString(), distance))
+                val target = (hh.toIntOrNull() ?: 0) * 3600 + (mm.toIntOrNull() ?: 0) * 60 + (ss.toIntOrNull() ?: 0)
+                onSave(RaceGoal(name.ifBlank { "Mi carrera" }, date.toString(), distance, targetSeconds = target))
             }) { Text("CREAR PLAN", color = Sys.Green) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("CANCELAR") } },

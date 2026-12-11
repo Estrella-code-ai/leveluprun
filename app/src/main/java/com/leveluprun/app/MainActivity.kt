@@ -118,8 +118,9 @@ fun AppRoot(app: LevelUpApp) {
     ) { pad ->
         NavHost(nav, startDestination = "home", modifier = Modifier.padding(pad)) {
             composable("home") { HomeScreen(app, onSession = { nav.navigate("session") }, onOpen = { nav.navigate("activity/$it") }) }
-            composable("session") { SessionScreen(app, onRun = { navigateTab(nav, "record") }, onBack = { nav.popBackStack() }) }
-            composable("record") { RecordScreen(app, onSaved = { id -> nav.navigate("activity/$id") }) }
+            composable("session") { SessionScreen(app, onRun = { navigateTab(nav, "record") }, onBack = { nav.popBackStack() }, onRoutes = { nav.navigate("routes") }) }
+            composable("record") { RecordScreen(app, onSaved = { id -> nav.navigate("activity/$id") }, onRoutes = { nav.navigate("routes") }) }
+            composable("routes") { RouteScreen(app, onUse = { navigateTab(nav, "record") }, onBack = { nav.popBackStack() }) }
             composable("history") { HistoryScreen(app, onOpen = { nav.navigate("activity/$it") }) }
             composable("plan") { PlanScreen(app) }
             composable("settings") { SettingsScreen(app, onImported = { nav.navigate("activity/$it") }) }

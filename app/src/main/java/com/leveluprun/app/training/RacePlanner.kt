@@ -17,6 +17,7 @@ import kotlin.math.roundToInt
  */
 object RacePlanner {
     const val PLAN_ID = "plan-carrera-objetivo"
+    const val VERSION = 2
 
     data class Result(val plan: TrainingPlan, val warning: String?)
 
@@ -40,11 +41,19 @@ object RacePlanner {
     /**
      * @param currentLongKm tirada más larga reciente (últimas 4 semanas)
      * @param runsPerWeek días de "Cardio + técnica" de tu semana tipo
+     * @param currentVdot forma actual estimada con tus carreras recientes
+     * @param fixedStart lunes de inicio (para regenerar un plan existente sin moverlo)
      */
-    fun generate(race: RaceGoal, today: LocalDate, currentLongKm: Double, runsPerWeek: Int): Result {
+    fun generate(
+        race: RaceGoal, today: LocalDate, currentLongKm: Double, runsPerWeek: Int,
+        currentVdot: Double = Paces.DEFAULT_VDOT, fixedStart: LocalDate? = null,
+    ): Result {
         val d = race.distanceKm
         val raceDate = LocalDate.parse(race.date)
-        val start = today.with(DayOfWeek.MONDAY)
+        val start = fixedStart ?: today.with(DayOfWeek.MONDAY)
+        // Objetivo de tiempo: cuánto hay que mejorar respecto a la forma actual
+        val goalVdot = if (race.targetSeconds > 0) Paces.vdot(d * 1000, race.targetSeconds.toDouble()) else 0.0
+        val gap = if (goalVdot > 0) goalVdot - currentVdot else 0.0
         val raceMonday = raceDate.with(DayOfWeek.MONDAY)
         val weeks = max(1, (ChronoUnit.WEEKS.between(start, raceMonday) + 1).toInt())
         val k = runsPerWeek.coerceIn(2, 5)
@@ -54,6 +63,8 @@ object RacePlanner {
         val startLong = max(2.0, currentLongKm)
         val peak = peakLong(d)
         val beginner = startLong < 4.0
+        // Con objetivo exigente se añade una segunda sesión de calidad (si hay ≥ 4 días de carrera)
+        val ambitious = gap > 1.5
 
         val out = ArrayList<PlanWeek>()
         var prevLong = startLong
@@ -79,23 +90,34 @@ object RacePlanner {
                 f < 0.75 -> "Desarrollo"
                 else -> "Pico"
             }
-            out += PlanWeek(i + 1, "$phase · tirada larga ${fmt(long)} km", weekRuns(i + 1, k, long, d, phase, beginner))
+            out += PlanWeek(i + 1, "$phase · tirada larga ${fmt(long)} km", weekRuns(i + 1, k, long, d, phase, beginner, ambitious, race.targetSeconds > 0))
         }
         // Semana de la carrera
         val raceDays = ArrayList<PlanDay>()
         val easy = r05(min(5.0, max(2.0, d * 0.3)))
         raceDays += PlanDay("race-w$weeks-r1", "Rodaje de activación", DayKind.RUN,
-            "Rodaje muy suave de ${fmt(easy)} km + 4 rectas progresivas. Piernas frescas.", 0, easy)
+            "Rodaje muy suave de ${fmt(easy)} km + 4 sprints cortos. Piernas frescas.", 0, easy,
+            Workout.runPlusSprints("Activación", easy, 4, 80.0, 60))
         if (k >= 3) {
             raceDays += PlanDay("race-w$weeks-r2", "Soltar piernas", DayKind.RUN,
                 "2 km muy suaves + 3 rectas. Revisa zapatillas, ropa y dorsal.", 0, 2.0)
         }
+        val raceWorkout = Workout(race.name, listOf(WorkoutStep(StepKind.RUN, distanceM = d * 1000, zone = PaceZone.RACE)))
         raceDays += PlanDay("race-day", "🏁 ${race.name}", DayKind.RACE,
             "Calienta 10 min suave + drills. Sal más lento de lo que crees el primer cuarto, mantén en la mitad y aprieta en el último cuarto. ¡A por ello, cazador!",
-            0, d)
+            0, d, raceWorkout)
         out += PlanWeek(weeks, "Semana de carrera", raceDays)
 
-        val warning = when {
+        val goalWarning = if (goalVdot > 0) {
+            // Mejora realista: ~0,4 puntos VDOT por semana entrenando (más al empezar)
+            val reachable = currentVdot + 1.0 + train * 0.4
+            if (goalVdot > reachable) {
+                val realistic = Paces.raceSeconds(reachable, d * 1000).toInt()
+                "Tu objetivo de ${Paces.fmtTime(race.targetSeconds)} es muy ambicioso para tu forma actual. " +
+                    "Un objetivo realista sería ~${Paces.fmtTime(realistic)}. El plan sube los ritmos poco a poco; ajústalo si lo ves muy duro."
+            } else null
+        } else null
+        val warning = goalWarning ?: when {
             weeks < 3 -> "Queda muy poco tiempo: el plan prioriza llegar descansado, no mejorar la forma."
             reachedPeak < peak * 0.8 -> "Con las semanas disponibles la tirada larga llega a ${fmt(reachedPeak)} km " +
                 "(lo ideal serían ${fmt(peak)}). Puedes completar la carrera, pero mejor con calma o alternando trote y caminata."
@@ -108,39 +130,81 @@ object RacePlanner {
             goal = "Carrera el ${race.date} (${fmt(d)} km). $weeks semanas, $k carreras por semana, adaptado a tu nivel actual.",
             weeks = out,
             startDate = start.toString(),
+            version = VERSION,
         )
         return Result(plan, warning)
     }
 
     private fun fmt(x: Double) = if (x % 1.0 == 0.0) "${x.toInt()}" else "%.1f".format(x)
 
-    private fun weekRuns(n: Int, k: Int, long: Double, d: Double, phase: String, beginner: Boolean): List<PlanDay> {
+    private fun weekRuns(
+        n: Int, k: Int, long: Double, d: Double, phase: String, beginner: Boolean, ambitious: Boolean, hasGoal: Boolean,
+    ): List<PlanDay> {
         val easy = max(1.5, (long * 0.55 * 2).roundToInt() / 2.0)
         val qualityKm = max(2.0, (long * 0.6 * 2).roundToInt() / 2.0)
+        val warm = if (qualityKm >= 4) 1.5 else 1.0
         val walkNote = if (beginner) " Si lo necesitas, alterna 2 min trote / 1 min caminando." else ""
-        val quality = when (phase) {
-            "Base aeróbica", "Descarga" -> "Rodaje suave de ${fmt(qualityKm)} km + 6 rectas progresivas de 80 m." + walkNote
-            "Puesta a punto" -> "${fmt(qualityKm)} km con 3 × 1 km a ritmo de carrera (2 min suave entre medias)."
+        val sprints = if (beginner) 6 else 8
+        val quality: Pair<String, Workout> = when (phase) {
+            "Base aeróbica", "Descarga" -> "Sprints: ${fmt(easy)} km suaves y luego $sprints sprints de 80 m (descanso 90 s caminando)." to
+                Workout.runPlusSprints("Rodaje + sprints", easy, sprints, 80.0, 90)
+            "Puesta a punto" -> "3 × 1 km a ritmo de carrera (2 min suave entre medias)." to
+                Workout.intervals("3 × 1 km ritmo carrera", qualityKm, warm, 3, 1000.0, PaceZone.RACE, 120)
             "Pico" -> if (d <= 10.5) {
-                "${fmt(qualityKm)} km: calienta 1,5 km, luego ${max(3, (d * 0.6).roundToInt())} × 500 m algo más rápido que el ritmo de carrera (rec. 90 s trotando), y suave hasta completar."
+                val reps = max(3, (d * 0.6).roundToInt())
+                "$reps × 500 m algo más rápido que el ritmo de carrera (rec. 90 s trotando)." to
+                    Workout.intervals("$reps × 500 m", qualityKm, warm, reps, 500.0, PaceZone.INTERVAL, 90)
             } else {
-                "${fmt(qualityKm)} km con ${fmt(r05(qualityKm * 0.6))} km continuos a ritmo de carrera."
+                val block = r05(qualityKm * 0.6)
+                "${fmt(block)} km continuos a ritmo de carrera." to
+                    Workout.tempo("${fmt(block)} km a ritmo carrera", qualityKm, warm, block, PaceZone.RACE)
             }
             else -> if (d <= 10.5) {
-                "${fmt(qualityKm)} km: calienta 1,5 km, luego ${max(3, (qualityKm * 1.2).roundToInt())} × 400 m a ritmo de carrera objetivo (rec. 90 s), y suave hasta completar."
+                val reps = max(3, (qualityKm * 1.2).roundToInt()).coerceAtMost(10)
+                "$reps × 400 m a ritmo de series (rec. 90 s trotando)." to
+                    Workout.intervals("$reps × 400 m", qualityKm, warm, reps, 400.0, PaceZone.INTERVAL, 90)
             } else {
-                "${fmt(qualityKm)} km con un tramo de ${fmt(r05(qualityKm * 0.4))} km a ritmo tempo (cómodamente duro)."
+                val block = r05(qualityKm * 0.4)
+                "${fmt(block)} km a ritmo umbral (cómodamente duro)." to
+                    Workout.tempo("${fmt(block)} km umbral", qualityKm, warm, block, PaceZone.TEMPO)
             }
         }
+        // Segunda sesión de calidad si el objetivo de tiempo es exigente
+        val second: Pair<String, Workout>? = if (ambitious && k >= 4 && phase != "Puesta a punto" && phase != "Descarga") {
+            if (phase == "Base aeróbica") {
+                "Rodaje con sprints: ${fmt(easy)} km + 6 × 100 m rápidos (descanso 90 s)." to
+                    Workout.runPlusSprints("Rodaje + 6 × 100 m", easy, 6, 100.0, 90)
+            } else {
+                val block = r05(max(1.0, easy * 0.4))
+                "${fmt(block)} km a ritmo umbral dentro de un rodaje de ${fmt(easy)} km." to
+                    Workout.tempo("Umbral ${fmt(block)} km", easy, 1.0, block, PaceZone.TEMPO)
+            }
+        } else null
+
         val runs = ArrayList<PlanDay>()
         runs += PlanDay("race-w$n-r1", "Rodaje suave", DayKind.RUN,
-            "${fmt(easy)} km a ritmo conversacional (zona 2) + 4 rectas al final.$walkNote", 0, easy)
-        runs += PlanDay("race-w$n-r2", "Calidad", DayKind.RUN, quality, 0, qualityKm)
+            "${fmt(easy)} km a ritmo conversacional (zona 2).$walkNote", 0, easy, Workout.easy(easy))
+        runs += PlanDay("race-w$n-r2", "Calidad", DayKind.RUN, quality.first, 0, qualityKm, quality.second)
         for (extra in 0 until k - 3) {
-            runs += PlanDay("race-w$n-x$extra", "Rodaje extra", DayKind.RUN, "${fmt(easy)} km muy suaves. Recuperación activa.", 0, easy)
+            if (extra == 0 && second != null) {
+                runs += PlanDay("race-w$n-x$extra", "Calidad 2", DayKind.RUN, second.first, 0, easy, second.second)
+            } else {
+                runs += PlanDay("race-w$n-x$extra", "Rodaje extra", DayKind.RUN, "${fmt(easy)} km muy suaves. Recuperación activa.", 0, easy, Workout.easy(easy))
+            }
         }
+        val longWorkout = if (hasGoal && phase == "Pico" && d >= 10 && long >= 8) {
+            // Últimos km de la tirada larga a ritmo de carrera
+            val fast = r05(min(3.0, long * 0.25))
+            Workout(
+                "Tirada larga con final a ritmo",
+                listOf(
+                    WorkoutStep(StepKind.RUN, distanceM = (long - fast) * 1000, zone = PaceZone.LONG),
+                    WorkoutStep(StepKind.RUN, distanceM = fast * 1000, zone = PaceZone.RACE),
+                ),
+            )
+        } else Workout.easy(long, PaceZone.LONG, "Tirada larga")
         runs += PlanDay("race-w$n-long", "Tirada larga", DayKind.RUN,
-            "${fmt(long)} km suaves, sin mirar el ritmo. Es la sesión más importante de la semana.$walkNote", 0, long)
+            "${fmt(long)} km suaves. Es la sesión más importante de la semana.$walkNote", 0, long, longWorkout)
         if (k == 2) runs.removeAt(0)
         return runs
     }

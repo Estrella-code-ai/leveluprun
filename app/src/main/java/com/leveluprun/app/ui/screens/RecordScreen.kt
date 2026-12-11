@@ -67,7 +67,7 @@ import com.leveluprun.app.ui.theme.SysLabel
 import kotlinx.coroutines.launch
 
 @Composable
-fun RecordScreen(app: LevelUpApp, onSaved: (String) -> Unit) {
+fun RecordScreen(app: LevelUpApp, onSaved: (String) -> Unit, onRoutes: () -> Unit = {}) {
     val context = LocalContext.current
     val live by app.tracker.state.collectAsState()
     val hrStatus by app.heartRate.status.collectAsState()
@@ -77,6 +77,20 @@ fun RecordScreen(app: LevelUpApp, onSaved: (String) -> Unit) {
     var selectedType by remember { mutableStateOf(ActivityType.RUN) }
     var confirmStop by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    val guide by app.tracker.guide.collectAsState()
+    val todayQuest = remember { app.questFor() }
+    var guided by remember { mutableStateOf(app.tracker.pendingWorkout != null) }
+    // Si hoy toca correr y aún no está hecho, el entrenamiento guiado viene activado
+    LaunchedEffect(Unit) {
+        if (app.tracker.state.value.status == RecStatus.IDLE && app.tracker.pendingWorkout == null &&
+            todayQuest.workout != null && app.todayKm() < todayQuest.runKm
+        ) {
+            app.tracker.pendingWorkout = todayQuest.workout
+            app.tracker.pendingPaces = app.pacesFor()
+            app.tracker.pendingPaceGoal = todayQuest.paceGoal
+            guided = true
+        }
+    }
 
     fun hasLocation() = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
@@ -115,7 +129,7 @@ fun RecordScreen(app: LevelUpApp, onSaved: (String) -> Unit) {
         ) {
             val segs = live.segments.map { s -> s.map { it.lat to it.lon } }
             val cur = if (live.lastLat != null && live.lastLon != null) live.lastLat!! to live.lastLon!! else null
-            RouteMap(segs, Modifier.fillMaxSize(), follow = true, current = cur)
+            RouteMap(segs, Modifier.fillMaxSize(), follow = true, current = cur, guide = guide)
             Row(
                 Modifier
                     .align(Alignment.TopStart)
@@ -175,6 +189,29 @@ fun RecordScreen(app: LevelUpApp, onSaved: (String) -> Unit) {
                         )
                     }
                 }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    todayQuest.workout?.let { w ->
+                        FilterChip(
+                            selected = guided,
+                            onClick = {
+                                guided = !guided
+                                app.tracker.pendingWorkout = if (guided) w else null
+                                app.tracker.pendingPaces = app.pacesFor()
+                                app.tracker.pendingPaceGoal = if (guided) todayQuest.paceGoal else 0
+                            },
+                            label = {
+                                Text(
+                                    "🎧 Guiado: ${w.title}" + if (todayQuest.paceGoal > 0) " · ${com.leveluprun.app.training.Paces.fmt(todayQuest.paceGoal)}/km" else "",
+                                    fontSize = 12.sp,
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Sys.Purple.copy(alpha = 0.35f)),
+                        )
+                    }
+                    FilterChip(false, onRoutes, { Text("🗺 Proponer ruta", fontSize = 12.sp) })
+                    if (guide.isNotEmpty()) FilterChip(true, { app.setGuide(emptyList()) }, { Text("✕ Quitar ruta", fontSize = 12.sp) })
+                }
                 Spacer(Modifier.height(10.dp))
             }
             if (live.status == RecStatus.IDLE) {
@@ -220,6 +257,10 @@ fun RecordScreen(app: LevelUpApp, onSaved: (String) -> Unit) {
                 }
                 com.leveluprun.app.ui.components.Bar(frac, if (live.targetReached) Sys.Green else Sys.Gold, Modifier.fillMaxWidth())
                 Spacer(Modifier.height(6.dp))
+            }
+            live.workout?.let { WorkoutPanel(it) }
+            if (live.workout == null && live.paceGoal > 0 && live.status != RecStatus.IDLE) {
+                Text("🎯 Objetivo ${com.leveluprun.app.training.Paces.fmt(live.paceGoal)} /km", style = SysLabel, color = Sys.Gold)
             }
             Metric("Tiempo", Fmt.duration(live.activeSeconds), modifier = Modifier.fillMaxWidth(), big = true)
             Row(Modifier.fillMaxWidth()) {
@@ -318,5 +359,63 @@ private fun BigButton(label: String, icon: androidx.compose.ui.graphics.vector.I
             colors = ButtonDefaults.buttonColors(containerColor = color),
         ) { Icon(icon, label, tint = Color.Black, modifier = Modifier.size(36.dp)) }
         Text(label, style = SysLabel, color = color, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** Paso actual del entrenamiento guiado: serie/descanso, lo que queda y ritmo objetivo vs actual. */
+@Composable
+private fun WorkoutPanel(w: com.leveluprun.app.tracking.WorkoutLive) {
+    val kindColor = when {
+        w.finished -> Sys.Green
+        w.kind == com.leveluprun.app.training.StepKind.WORK -> Sys.Red
+        w.kind == com.leveluprun.app.training.StepKind.RECOVER -> Sys.Green
+        else -> Sys.Blue
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp)
+            .background(kindColor.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
+            .padding(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(w.label, style = SysLabel, color = kindColor, fontWeight = FontWeight.Black, fontSize = 18.sp, modifier = Modifier.weight(1f))
+            Text(
+                when {
+                    w.finished -> "✔"
+                    w.remainingS > 0 -> "%d:%02d".format(w.remainingS / 60, w.remainingS % 60)
+                    w.remainingM > 0 -> if (w.remainingM >= 1000) "%.2f km".format(w.remainingM / 1000) else "${w.remainingM.toInt()} m"
+                    else -> ""
+                },
+                fontSize = 26.sp, fontWeight = FontWeight.Black, color = Sys.Text, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            )
+        }
+        if (w.targetPace > 0 && !w.finished) {
+            val stColor = when (w.status) {
+                com.leveluprun.app.tracking.PaceStatus.SLOW -> Sys.Red
+                com.leveluprun.app.tracking.PaceStatus.FAST -> Sys.Gold
+                com.leveluprun.app.tracking.PaceStatus.OK -> Sys.Green
+                else -> Sys.Text
+            }
+            Row {
+                Text("Objetivo ${com.leveluprun.app.training.Paces.fmt(w.targetPace)}/km", color = Sys.Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Text(
+                    "Ahora ${Fmt.pace(w.currentPace)}/km" + when (w.status) {
+                        com.leveluprun.app.tracking.PaceStatus.SLOW -> "  ▲ más rápido"
+                        com.leveluprun.app.tracking.PaceStatus.FAST -> "  ▼ controla"
+                        com.leveluprun.app.tracking.PaceStatus.OK -> "  ✔"
+                        else -> ""
+                    },
+                    color = stColor, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        if (w.results.isNotEmpty()) {
+            Text(
+                w.results.joinToString("  ") { r -> "#${r.rep} ${Fmt.duration(r.seconds.toLong())}" + if (r.pace > 0) " (${Fmt.pace(r.pace)})" else "" },
+                color = Sys.Muted, fontSize = 11.sp,
+            )
+        }
+        Text("Paso ${w.stepIndex + 1} de ${w.stepCount} · ${w.title}", color = Sys.Muted, fontSize = 11.sp)
     }
 }
