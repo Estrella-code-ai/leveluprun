@@ -46,6 +46,7 @@ import com.leveluprun.app.ui.screens.HistoryScreen
 import com.leveluprun.app.ui.screens.HomeScreen
 import com.leveluprun.app.ui.screens.PlanScreen
 import com.leveluprun.app.ui.screens.RecordScreen
+import com.leveluprun.app.ui.screens.RouteScreen
 import com.leveluprun.app.ui.screens.SessionScreen
 import com.leveluprun.app.ui.screens.SettingsScreen
 import com.leveluprun.app.ui.theme.LevelUpTheme
