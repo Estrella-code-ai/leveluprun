@@ -8,6 +8,9 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -206,6 +209,7 @@ fun SettingsScreen(app: LevelUpApp, onImported: (String) -> Unit) {
         // ---------- Avisos ----------
         SystemWindow("Avisos por voz y grabación") {
             ToggleRow("Avisos por voz", profile.voiceEnabled) { v -> app.profile.update { it.copy(voiceEnabled = v) } }
+            VoicePicker(app)
             ToggleRow("Auto-pausa al detenerte", profile.autoPause) { v -> app.profile.update { it.copy(autoPause = v) } }
             Text("Aviso cada:", color = Sys.Text, modifier = Modifier.padding(top = 6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -276,4 +280,92 @@ private fun fileName(context: android.content.Context, uri: Uri): String {
         if (c.moveToFirst()) return c.getString(0) ?: "archivo"
     }
     return uri.lastPathSegment ?: "archivo"
+}
+
+/** Elige motor de voz, voz, tono y velocidad de los avisos, con botón de prueba. */
+@Composable
+private fun VoicePicker(app: com.leveluprun.app.LevelUpApp) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val profile by app.profile.profile.collectAsState()
+    val config = com.leveluprun.app.tracking.VoiceConfig(profile.ttsEngine, profile.ttsVoice, profile.ttsPitch, profile.ttsRate)
+    // Un motor de prueba; se recrea al cambiar de motor
+    val coach = androidx.compose.runtime.remember(profile.ttsEngine) { com.leveluprun.app.tracking.VoiceCoach(context, config) }
+    androidx.compose.runtime.DisposableEffect(coach) { onDispose { coach.shutdown() } }
+    val ready by coach.ready.collectAsState()
+    var allLanguages by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(config, ready) { if (ready) coach.applyConfig(config) }
+
+    fun update(f: (com.leveluprun.app.data.UserProfile) -> com.leveluprun.app.data.UserProfile) = app.profile.update(f)
+    fun test() = coach.say("Sistema activado. Serie 1 de 6: 400 metros. ¡Ya! Más rápido, cazador.", flush = true)
+
+    val voices = if (ready) coach.voices() else emptyList()
+    val current = voices.firstOrNull { it.name == profile.ttsVoice }
+    fun label(v: android.speech.tts.Voice): String {
+        val same = voices.filter { it.locale == v.locale }
+        val n = same.indexOf(v) + 1
+        return v.locale.getDisplayName(java.util.Locale("es", "ES")).replaceFirstChar { it.uppercase() } +
+            " · voz $n" + if (v.isNetworkConnectionRequired) " · con internet" else ""
+    }
+
+    Column(Modifier.padding(vertical = 6.dp)) {
+        Text("Voz de los avisos", color = Sys.Text)
+        Text(
+            if (!ready) "Cargando voces…" else current?.let { label(it) } ?: "Voz por defecto del móvil",
+            color = Sys.Glow, fontSize = 14.sp,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(onClick = { open = !open }) { Text(if (open) "CERRAR" else "CAMBIAR VOZ") }
+            OutlinedButton(onClick = { test() }, enabled = ready) { Text("▶ PROBAR") }
+        }
+        if (open && ready) {
+            val engines = coach.engines()
+            if (engines.size > 1) {
+                Text("Motor de voz", color = Sys.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val active = profile.ttsEngine ?: coach.defaultEngine()
+                    engines.forEach { e ->
+                        OutlinedButton(
+                            onClick = { update { it.copy(ttsEngine = e.name, ttsVoice = null) } },
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = if (e.name == active) Sys.Blue.copy(alpha = 0.3f) else Color.Transparent),
+                        ) { Text(e.label, fontSize = 12.sp) }
+                    }
+                }
+            }
+            ToggleRow("Mostrar voces de todos los idiomas", allLanguages) { allLanguages = it }
+            val shown = voices.filter { allLanguages || it.locale.language == "es" }
+            if (shown.isEmpty()) Muted("Este motor no tiene voces en español instaladas. Prueba otro motor o activa todos los idiomas.")
+            Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
+                OutlinedButton(
+                    onClick = { update { it.copy(ttsVoice = null) } },
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = if (profile.ttsVoice == null) Sys.Blue.copy(alpha = 0.3f) else Color.Transparent),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Voz por defecto", fontSize = 12.sp) }
+                shown.forEach { v ->
+                    OutlinedButton(
+                        onClick = { update { it.copy(ttsVoice = v.name) }; coach.applyConfig(config.copy(voice = v.name)); test() },
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = if (v.name == profile.ttsVoice) Sys.Blue.copy(alpha = 0.3f) else Color.Transparent),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(label(v), fontSize = 12.sp) }
+                }
+            }
+            Text("Tono: ${"%.1f".format(profile.ttsPitch)}  (grave ← → aguda)", color = Sys.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            androidx.compose.material3.Slider(
+                value = profile.ttsPitch, onValueChange = { v -> update { it.copy(ttsPitch = (v * 10).toInt() / 10f) } },
+                valueRange = 0.5f..2.0f, onValueChangeFinished = { test() },
+            )
+            Text("Velocidad: ${"%.1f".format(profile.ttsRate)}×", color = Sys.Muted, fontSize = 12.sp)
+            androidx.compose.material3.Slider(
+                value = profile.ttsRate, onValueChange = { v -> update { it.copy(ttsRate = (v * 10).toInt() / 10f) } },
+                valueRange = 0.5f..2.0f, onValueChangeFinished = { test() },
+            )
+            Muted("¿Quieres más voces? Instala otro motor de voz desde Play Store (p. ej. Speech Services by Google o el de Samsung) y aparecerá aquí.")
+            OutlinedButton(onClick = {
+                try {
+                    context.startActivity(Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: Exception) {
+                }
+            }) { Text("DESCARGAR MÁS VOCES", fontSize = 12.sp) }
+        }
+    }
 }

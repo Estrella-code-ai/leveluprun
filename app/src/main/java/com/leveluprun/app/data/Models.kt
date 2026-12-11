@@ -79,6 +79,11 @@ data class UserProfile(
     /** Ritmo objetivo en segundos por km (0 = desactivado) */
     val targetPaceSecPerKm: Int = 0,
     val autoPause: Boolean = true,
+    /** Voz de los avisos: motor TTS (paquete), nombre de la voz, tono y velocidad */
+    val ttsEngine: String? = null,
+    val ttsVoice: String? = null,
+    val ttsPitch: Float = 1.0f,
+    val ttsRate: Float = 1.0f,
     val hrDeviceAddress: String? = null,
     val hrDeviceName: String? = null,
     val avatarUri: String? = null,

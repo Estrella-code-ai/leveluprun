@@ -82,7 +82,7 @@ class TrackingService : android.app.Service(), LocationListener {
     override fun onCreate() {
         super.onCreate()
         createChannel(this)
-        voice = VoiceCoach(this)
+        voice = VoiceCoach(this, voiceConfig())
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -94,6 +94,7 @@ class TrackingService : android.app.Service(), LocationListener {
             ACTION_START -> {
                 val type = intent.getStringExtra(EXTRA_TYPE)?.let { ActivityType.valueOf(it) } ?: ActivityType.RUN
                 tracker.autoPauseEnabled = app.profile.profile.value.autoPause
+                refreshVoice()
                 tracker.start(type)
                 nextCueKm = app.profile.profile.value.voiceEveryKm.coerceAtLeast(0.5)
                 acquireWakeLock()
@@ -115,6 +116,21 @@ class TrackingService : android.app.Service(), LocationListener {
             }
         }
         return START_STICKY
+    }
+
+    private fun voiceConfig(): VoiceConfig {
+        val p = app.profile.profile.value
+        return VoiceConfig(p.ttsEngine, p.ttsVoice, p.ttsPitch, p.ttsRate)
+    }
+
+    /** Aplica la voz elegida en Ajustes (si cambió el motor, crea uno nuevo). */
+    private fun refreshVoice() {
+        val c = voiceConfig()
+        val v = voice
+        if (v == null || v.engine != c.engine) {
+            v?.shutdown()
+            voice = VoiceCoach(this, c)
+        } else v.applyConfig(c)
     }
 
     private fun speak(text: String, flush: Boolean = false) {
