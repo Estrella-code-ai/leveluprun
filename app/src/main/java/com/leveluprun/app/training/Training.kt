@@ -101,8 +101,20 @@ data class TrainingState(
     val deletedDefaultIds: Set<String> = emptySet(),
     /** Repeticiones actuales por ejercicio de peso corporal (las vas subiendo tú) */
     val bodyweightReps: Map<String, Int> = emptyMap(),
+    /** Antiguo: una sola carrera (se migra a [races]) */
     val race: RaceGoal? = null,
-)
+    /** Carreras objetivo (puedes tener varias) */
+    val races: List<RaceGoal> = emptyList(),
+) {
+    /** Todas las carreras ordenadas por fecha. */
+    fun allRaces(): List<RaceGoal> = (races + listOfNotNull(race)).distinctBy { it.date + it.name }.sortedBy { it.date }
+
+    /** La próxima carrera desde [from] (incluido ese día). */
+    fun nextRace(from: java.time.LocalDate = java.time.LocalDate.now()): RaceGoal? =
+        allRaces().firstOrNull { !java.time.LocalDate.parse(it.date).isBefore(from) }
+
+    fun raceOn(date: java.time.LocalDate): RaceGoal? = allRaces().firstOrNull { it.date == date.toString() }
+}
 
 class TrainingRepository(context: Context) {
     private val store = JsonFile(File(context.filesDir, "training.json"), TrainingState.serializer()) { TrainingState() }
@@ -143,10 +155,11 @@ class TrainingRepository(context: Context) {
 
     fun setActivePlan(id: String) = update { it.copy(activePlanId = id) }
 
-    /** Guarda la carrera objetivo, genera su plan y lo activa. */
-    fun setRace(race: RaceGoal, plan: TrainingPlan) = update { s ->
+    /** Guarda las carreras objetivo, su plan encadenado y lo activa. */
+    fun setRaces(races: List<RaceGoal>, plan: TrainingPlan) = update { s ->
         s.copy(
-            race = race,
+            race = null,
+            races = races.sortedBy { it.date },
             plans = s.plans.filterNot { it.id == RacePlanner.PLAN_ID } + plan,
             activePlanId = plan.id,
         )
@@ -155,6 +168,7 @@ class TrainingRepository(context: Context) {
     fun clearRace() = update { s ->
         s.copy(
             race = null,
+            races = emptyList(),
             plans = s.plans.filterNot { it.id == RacePlanner.PLAN_ID },
             activePlanId = if (s.activePlanId == RacePlanner.PLAN_ID) DefaultContent.BEGINNER_10K else s.activePlanId,
         )

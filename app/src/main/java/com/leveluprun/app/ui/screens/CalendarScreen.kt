@@ -273,7 +273,7 @@ private fun DayDetail(app: LevelUpApp, date: LocalDate, onDismiss: () -> Unit) {
                         }
                     }
                     if (quest.items.isEmpty() && quest.runKm <= 0) Muted("Descanso: deja que el cuerpo se adapte. Paseo o movilidad suave si te apetece.")
-                    val raceEve = trainingState.race?.date == date.plusDays(1).toString()
+                    val raceEve = trainingState.raceOn(date.plusDays(1)) != null
                     com.leveluprun.app.training.Nutrition.forQuest(quest, profile.weightKg, raceEve)?.let { adv ->
                         Spacer(Modifier.height(6.dp))
                         Text("🍽 ${adv.headline}", color = Sys.Green, fontWeight = FontWeight.Bold, fontSize = 13.sp)

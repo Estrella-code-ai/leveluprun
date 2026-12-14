@@ -151,7 +151,7 @@ object DailyPlanner {
                 )
             }
             DayType.RACE -> {
-                val race = training.race
+                val race = training.raceOn(date) ?: training.nextRace(date)
                 val km = race?.distanceKm ?: 10.0
                 val pace = paces?.race ?: 0
                 DailyQuest(
@@ -166,7 +166,7 @@ object DailyPlanner {
                                 if (pace > 0) "\nRitmo objetivo: ${Paces.fmt(pace)} /km" + (race?.targetSeconds?.takeIf { it > 0 }?.let { " (meta ${Paces.fmtTime(it)})" } ?: "") else ""),
                     ),
                     runKm = km,
-                    planDayId = "race-day",
+                    planDayId = race?.let { RacePlanner.raceDayId(it) } ?: "race-day",
                     paceGoal = pace,
                     paceZone = PaceZone.RACE,
                     workout = Workout(race?.name ?: "Carrera", listOf(WorkoutStep(StepKind.RUN, distanceM = km * 1000, zone = PaceZone.RACE))),

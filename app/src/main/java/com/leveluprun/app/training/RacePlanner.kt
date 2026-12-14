@@ -17,9 +17,9 @@ import kotlin.math.roundToInt
  */
 object RacePlanner {
     const val PLAN_ID = "plan-carrera-objetivo"
-    const val VERSION = 2
+    const val VERSION = 3
 
-    data class Result(val plan: TrainingPlan, val warning: String?)
+    data class Result(val plan: TrainingPlan, val warning: String?, val peakLong: Double = 0.0)
 
     private fun r05(x: Double) = max(1.0, (x * 2).roundToInt() / 2.0)
 
@@ -47,6 +47,8 @@ object RacePlanner {
     fun generate(
         race: RaceGoal, today: LocalDate, currentLongKm: Double, runsPerWeek: Int,
         currentVdot: Double = Paces.DEFAULT_VDOT, fixedStart: LocalDate? = null,
+        /** Prefijo de los ids de las sesiones (para encadenar varias carreras sin repetir ids) */
+        idPrefix: String = "",
     ): Result {
         val d = race.distanceKm
         val raceDate = LocalDate.parse(race.date)
@@ -90,20 +92,20 @@ object RacePlanner {
                 f < 0.75 -> "Desarrollo"
                 else -> "Pico"
             }
-            out += PlanWeek(i + 1, "$phase · tirada larga ${fmt(long)} km", weekRuns(i + 1, k, long, d, phase, beginner, ambitious, race.targetSeconds > 0))
+            out += PlanWeek(i + 1, "$phase · tirada larga ${fmt(long)} km", weekRuns(i + 1, k, long, d, phase, beginner, ambitious, race.targetSeconds > 0, idPrefix))
         }
         // Semana de la carrera
         val raceDays = ArrayList<PlanDay>()
         val easy = r05(min(5.0, max(2.0, d * 0.3)))
-        raceDays += PlanDay("race-w$weeks-r1", "Rodaje de activación", DayKind.RUN,
+        raceDays += PlanDay("${idPrefix}race-w$weeks-r1", "Rodaje de activación", DayKind.RUN,
             "Rodaje muy suave de ${fmt(easy)} km + 4 sprints cortos. Piernas frescas.", 0, easy,
             Workout.runPlusSprints("Activación", easy, 4, 80.0, 60))
         if (k >= 3) {
-            raceDays += PlanDay("race-w$weeks-r2", "Soltar piernas", DayKind.RUN,
+            raceDays += PlanDay("${idPrefix}race-w$weeks-r2", "Soltar piernas", DayKind.RUN,
                 "2 km muy suaves + 3 rectas. Revisa zapatillas, ropa y dorsal.", 0, 2.0)
         }
         val raceWorkout = Workout(race.name, listOf(WorkoutStep(StepKind.RUN, distanceM = d * 1000, zone = PaceZone.RACE)))
-        raceDays += PlanDay("race-day", "🏁 ${race.name}", DayKind.RACE,
+        raceDays += PlanDay(raceDayId(race), "🏁 ${race.name}", DayKind.RACE,
             "Calienta 10 min suave + drills. Sal más lento de lo que crees el primer cuarto, mantén en la mitad y aprieta en el último cuarto. ¡A por ello, cazador!",
             0, d, raceWorkout)
         out += PlanWeek(weeks, "Semana de carrera", raceDays)
@@ -132,13 +134,67 @@ object RacePlanner {
             startDate = start.toString(),
             version = VERSION,
         )
-        return Result(plan, warning)
+        return Result(plan, warning, reachedPeak)
+    }
+
+    fun raceDayId(race: RaceGoal) = "race-day-${race.date}"
+
+    /**
+     * Varias carreras: un bloque de preparación por carrera, uno detrás de otro. Cada bloque empieza
+     * la semana siguiente a la carrera anterior, con la tirada larga reducida para recuperar.
+     */
+    fun generateMulti(
+        races: List<RaceGoal>, today: LocalDate, currentLongKm: Double, runsPerWeek: Int,
+        currentVdot: Double, fixedStart: LocalDate? = null,
+    ): Result {
+        val sorted = races.sortedBy { it.date }
+        if (sorted.size == 1) {
+            return generate(sorted[0], today, currentLongKm, runsPerWeek, sorted[0].startVdot.takeIf { it > 0 } ?: currentVdot, fixedStart)
+        }
+        val weeks = ArrayList<PlanWeek>()
+        val warnings = ArrayList<String>()
+        var start = fixedStart ?: today.with(DayOfWeek.MONDAY)
+        val planStart = start
+        var long = currentLongKm
+        var lastPeak = 0.0
+        sorted.forEachIndexed { i, race ->
+            val raceMonday = LocalDate.parse(race.date).with(DayOfWeek.MONDAY)
+            if (raceMonday.isBefore(start)) {
+                warnings += "${race.name} cae en la misma semana que la carrera anterior: no tiene bloque propio, solo el día de carrera."
+                return@forEachIndexed
+            }
+            val vdot = race.startVdot.takeIf { it > 0 } ?: currentVdot
+            val res = generate(race, today, long, runsPerWeek, vdot, start, if (i == 0) "" else "c${i + 1}-")
+            val offset = weeks.size
+            res.plan.weeks.forEach { w ->
+                val tag = if (sorted.size > 1) "${race.name} · " else ""
+                weeks += w.copy(number = offset + w.number, focus = tag + w.focus)
+            }
+            res.warning?.let { warnings += "${race.name}: $it" }
+            lastPeak = res.peakLong
+            // tras la carrera: recuperar y volver a construir desde una tirada más corta
+            long = max(2.0, res.peakLong * 0.65)
+            start = raceMonday.plusWeeks(1)
+        }
+        val first = sorted.first()
+        val plan = TrainingPlan(
+            id = PLAN_ID,
+            name = "${sorted.size} carreras: " + sorted.joinToString(" → ") { "${label(it.distanceKm)} ${it.name}" },
+            level = if (currentLongKm < 4.0) Level.BEGINNER else Level.INTERMEDIATE,
+            goal = "Preparación encadenada: " + sorted.joinToString(", ") { "${it.name} el ${it.date}" } +
+                ". Después de cada carrera, una semana más suave y vuelta a construir hacia la siguiente.",
+            weeks = weeks,
+            startDate = planStart.toString(),
+            version = VERSION,
+        )
+        return Result(plan, warnings.joinToString("\n").ifBlank { null }, lastPeak)
     }
 
     private fun fmt(x: Double) = if (x % 1.0 == 0.0) "${x.toInt()}" else "%.1f".format(x)
 
     private fun weekRuns(
         n: Int, k: Int, long: Double, d: Double, phase: String, beginner: Boolean, ambitious: Boolean, hasGoal: Boolean,
+        idPrefix: String = "",
     ): List<PlanDay> {
         val easy = max(1.5, (long * 0.55 * 2).roundToInt() / 2.0)
         val qualityKm = max(2.0, (long * 0.6 * 2).roundToInt() / 2.0)
@@ -182,14 +238,14 @@ object RacePlanner {
         } else null
 
         val runs = ArrayList<PlanDay>()
-        runs += PlanDay("race-w$n-r1", "Rodaje suave", DayKind.RUN,
+        runs += PlanDay("${idPrefix}race-w$n-r1", "Rodaje suave", DayKind.RUN,
             "${fmt(easy)} km a ritmo conversacional (zona 2).$walkNote", 0, easy, Workout.easy(easy))
-        runs += PlanDay("race-w$n-r2", "Calidad", DayKind.RUN, quality.first, 0, qualityKm, quality.second)
+        runs += PlanDay("${idPrefix}race-w$n-r2", "Calidad", DayKind.RUN, quality.first, 0, qualityKm, quality.second)
         for (extra in 0 until k - 3) {
             if (extra == 0 && second != null) {
-                runs += PlanDay("race-w$n-x$extra", "Calidad 2", DayKind.RUN, second.first, 0, easy, second.second)
+                runs += PlanDay("${idPrefix}race-w$n-x$extra", "Calidad 2", DayKind.RUN, second.first, 0, easy, second.second)
             } else {
-                runs += PlanDay("race-w$n-x$extra", "Rodaje extra", DayKind.RUN, "${fmt(easy)} km muy suaves. Recuperación activa.", 0, easy, Workout.easy(easy))
+                runs += PlanDay("${idPrefix}race-w$n-x$extra", "Rodaje extra", DayKind.RUN, "${fmt(easy)} km muy suaves. Recuperación activa.", 0, easy, Workout.easy(easy))
             }
         }
         val longWorkout = if (hasGoal && phase == "Pico" && d >= 10 && long >= 8) {
@@ -203,7 +259,7 @@ object RacePlanner {
                 ),
             )
         } else Workout.easy(long, PaceZone.LONG, "Tirada larga")
-        runs += PlanDay("race-w$n-long", "Tirada larga", DayKind.RUN,
+        runs += PlanDay("${idPrefix}race-w$n-long", "Tirada larga", DayKind.RUN,
             "${fmt(long)} km suaves. Es la sesión más importante de la semana.$walkNote", 0, long, longWorkout)
         if (k == 2) runs.removeAt(0)
         return runs

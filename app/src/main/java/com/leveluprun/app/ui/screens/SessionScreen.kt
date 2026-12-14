@@ -151,7 +151,7 @@ fun SessionScreen(app: LevelUpApp, onRun: () -> Unit, onBack: () -> Unit, onRout
         }
         item {
             val profile by app.profile.profile.collectAsState()
-            val raceEve = training.race?.date == LocalDate.now().plusDays(1).toString()
+            val raceEve = training.raceOn(LocalDate.now().plusDays(1)) != null
             NutritionCard(com.leveluprun.app.training.Nutrition.forQuest(quest, profile.weightKg, raceEve), profile.weightKg)
         }
         item {

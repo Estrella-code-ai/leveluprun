@@ -53,61 +53,85 @@ import java.util.Locale
 
 private val esFmt = DateTimeFormatter.ofPattern("EEEE d 'de' MMMM yyyy", Locale("es", "ES"))
 
-/** Tarjeta de la carrera objetivo con cuenta atrás y botón para configurarla. */
+/** Carreras objetivo (puedes tener varias) con cuenta atrás; añadir, cambiar o quitar. */
 @Composable
 fun RaceGoalCard(app: LevelUpApp, compact: Boolean = false) {
     val training by app.training.state.collectAsState()
-    val race = training.race
-    var editing by remember { mutableStateOf(false) }
+    val all = training.allRaces()
+    val today = LocalDate.now()
+    val upcoming = all.filter { !LocalDate.parse(it.date).isBefore(today) }
+    // null = cerrado; Pair(carrera a editar o null para nueva)
+    var editing by remember { mutableStateOf<Pair<RaceGoal?, Boolean>?>(null) }
     var warning by remember { mutableStateOf<String?>(null) }
 
-    SystemWindow("Carrera objetivo", accent = Sys.Red) {
-        if (race == null) {
+    SystemWindow(if (all.size > 1) "Carreras objetivo" else "Carrera objetivo", accent = Sys.Red) {
+        if (all.isEmpty()) {
             Text("Sin carrera elegida", color = Sys.Text, fontWeight = FontWeight.Bold)
-            Muted("Elige fecha y distancia: el Sistema rehará tu plan hacia esa carrera (base, desarrollo, pico y puesta a punto).")
+            Muted("Elige fecha y distancia: el Sistema rehará tu plan hacia esa carrera (base, desarrollo, pico y puesta a punto). Puedes añadir varias.")
             Spacer(Modifier.height(8.dp))
-            Button(onClick = { editing = true }, colors = ButtonDefaults.buttonColors(containerColor = Sys.Red)) {
+            Button(onClick = { editing = null to true }, colors = ButtonDefaults.buttonColors(containerColor = Sys.Red)) {
                 Text("🏁 ELEGIR CARRERA", style = SysLabel, color = Color.Black)
             }
         } else {
-            val date = LocalDate.parse(race.date)
-            val days = ChronoUnit.DAYS.between(LocalDate.now(), date)
-            Text("🏁 ${race.name}", color = Sys.Text, fontWeight = FontWeight.Black, fontSize = 18.sp)
-            Text("${RacePlanner.label(race.distanceKm)} · ${date.format(esFmt)}", color = Sys.Muted, fontSize = 13.sp)
-            val P = com.leveluprun.app.training.Paces
-            if (race.targetSeconds > 0) {
-                Text(
-                    "🎯 Objetivo ${P.fmtTime(race.targetSeconds)} · ${P.fmt((race.targetSeconds / race.distanceKm).toInt())} /km",
-                    color = Sys.Gold, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                )
+            val list = if (compact) listOfNotNull(upcoming.firstOrNull() ?: all.last()) else all
+            list.forEachIndexed { i, race ->
+                if (i > 0) Spacer(Modifier.height(10.dp))
+                RaceEntry(app, race, compact, isNext = race == upcoming.firstOrNull(),
+                    onEdit = { editing = race to true },
+                    onRemove = { warning = app.removeRace(race) })
+            }
+            if (compact && upcoming.size > 1) {
+                Muted("Y ${upcoming.size - 1} carrera${if (upcoming.size > 2) "s" else ""} más: " +
+                    upcoming.drop(1).joinToString(", ") { "${it.name} (${LocalDate.parse(it.date).format(DateTimeFormatter.ofPattern("d MMM", Locale("es", "ES")))})" })
             }
             if (!compact) {
-                val pred = remember(training) { P.raceSeconds(app.currentVdot(), race.distanceKm * 1000).toInt() }
-                Muted("Con tu forma actual: ~${P.fmtTime(pred)} (${P.fmt((pred / race.distanceKm).toInt())} /km)")
-            }
-            Text(
-                when {
-                    days > 1 -> "Faltan $days días"
-                    days == 1L -> "¡Es mañana!"
-                    days == 0L -> "¡Es HOY!"
-                    else -> "Carrera pasada"
-                },
-                color = Sys.Red, fontWeight = FontWeight.Black, fontSize = 22.sp,
-            )
-            if (!compact) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                    OutlinedButton(onClick = { editing = true }) { Text("CAMBIAR") }
-                    OutlinedButton(onClick = { app.clearRace() }) { Text("QUITAR", color = Sys.Red) }
-                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { editing = null to true }) { Text("➕ AÑADIR OTRA CARRERA", color = Sys.Red) }
+                if (all.size > 1) Muted("El plan prepara cada carrera por orden: tras una carrera, semana suave y a construir hacia la siguiente.")
             }
         }
         warning?.let { Text("⚠ $it", color = Sys.Gold, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
     }
 
-    if (editing) {
-        RaceDialog(race, app.currentVdot(), onDismiss = { editing = false }) { r ->
-            warning = app.setRace(r)
-            editing = false
+    editing?.let { (race, _) ->
+        RaceDialog(race, app.currentVdot(), onDismiss = { editing = null }) { r ->
+            warning = if (race == null) app.addRace(r) else app.replaceRace(race, r)
+            editing = null
+        }
+    }
+}
+
+@Composable
+private fun RaceEntry(app: LevelUpApp, race: RaceGoal, compact: Boolean, isNext: Boolean, onEdit: () -> Unit, onRemove: () -> Unit) {
+    val training by app.training.state.collectAsState()
+    val date = LocalDate.parse(race.date)
+    val days = ChronoUnit.DAYS.between(LocalDate.now(), date)
+    val P = com.leveluprun.app.training.Paces
+    Text("🏁 ${race.name}" + if (isNext && !compact) "  · PRÓXIMA" else "", color = Sys.Text, fontWeight = FontWeight.Black, fontSize = 18.sp)
+    Text("${RacePlanner.label(race.distanceKm)} · ${date.format(esFmt)}", color = Sys.Muted, fontSize = 13.sp)
+    if (race.targetSeconds > 0) {
+        Text(
+            "🎯 Objetivo ${P.fmtTime(race.targetSeconds)} · ${P.fmt((race.targetSeconds / race.distanceKm).toInt())} /km",
+            color = Sys.Gold, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+        )
+    }
+    if (!compact && days >= 0) {
+        val pred = remember(training) { P.raceSeconds(app.currentVdot(), race.distanceKm * 1000).toInt() }
+        Muted("Con tu forma actual: ~${P.fmtTime(pred)} (${P.fmt((pred / race.distanceKm).toInt())} /km)")
+    }
+    Text(
+        when {
+            days > 1 -> "Faltan $days días"
+            days == 1L -> "¡Es mañana!"
+            days == 0L -> "¡Es HOY!"
+            else -> "Carrera pasada"
+        },
+        color = if (days >= 0) Sys.Red else Sys.Muted, fontWeight = FontWeight.Black, fontSize = if (compact || isNext) 22.sp else 16.sp,
+    )
+    if (!compact) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+            OutlinedButton(onClick = onEdit) { Text("CAMBIAR") }
+            OutlinedButton(onClick = onRemove) { Text("QUITAR", color = Sys.Red) }
         }
     }
 }
@@ -130,7 +154,7 @@ private fun RaceDialog(current: RaceGoal?, vdot: Double, onDismiss: () -> Unit, 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Sys.PanelAlt,
-        title = { Text("[ SISTEMA ] Nueva carrera objetivo", style = SysLabel, color = Sys.Red) },
+        title = { Text(if (current == null) "[ SISTEMA ] Nueva carrera objetivo" else "[ SISTEMA ] Editar carrera", style = SysLabel, color = Sys.Red) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Nombre de la carrera") }, singleLine = true)
@@ -176,7 +200,7 @@ private fun RaceDialog(current: RaceGoal?, vdot: Double, onDismiss: () -> Unit, 
             TextButton(enabled = distance > 0 && date.isAfter(LocalDate.now().minusDays(1)), onClick = {
                 val target = (hh.toIntOrNull() ?: 0) * 3600 + (mm.toIntOrNull() ?: 0) * 60 + (ss.toIntOrNull() ?: 0)
                 onSave(RaceGoal(name.ifBlank { "Mi carrera" }, date.toString(), distance, targetSeconds = target))
-            }) { Text("CREAR PLAN", color = Sys.Green) }
+            }) { Text(if (current == null) "AÑADIR" else "GUARDAR", color = Sys.Green) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("CANCELAR") } },
     )

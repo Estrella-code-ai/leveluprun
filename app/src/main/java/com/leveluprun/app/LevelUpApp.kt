@@ -66,19 +66,20 @@ class LevelUpApp : Application() {
         }
     }
 
-    /** Regenera el plan de carrera creado con una versión anterior (añade series guiadas y ritmos) sin moverlo de fecha. */
+    /** Regenera el plan de carrera creado con una versión anterior sin moverlo de fecha (y migra a varias carreras). */
     private fun upgradeRacePlan() {
         val s = training.state.value
-        val race = s.race ?: return
+        val races = s.allRaces()
+        if (races.isEmpty()) return
         val plan = s.plans.firstOrNull { it.id == com.leveluprun.app.training.RacePlanner.PLAN_ID } ?: return
-        if (plan.version >= com.leveluprun.app.training.RacePlanner.VERSION) return
+        if (plan.version >= com.leveluprun.app.training.RacePlanner.VERSION && s.race == null) return
         try {
+            val withVdot = races.map { if (it.startVdot > 0) it else it.copy(startVdot = currentVdot()) }
             val runsPerWeek = schedule.state.value.week.values.count { it == DayType.CARDIO_TECH }
-            val vdot = if (race.startVdot > 0) race.startVdot else currentVdot()
-            val res = com.leveluprun.app.training.RacePlanner.generate(
-                race, LocalDate.now(), recentLongestKm(), runsPerWeek, vdot, plan.startDate?.let { LocalDate.parse(it) },
+            val res = com.leveluprun.app.training.RacePlanner.generateMulti(
+                withVdot, LocalDate.now(), recentLongestKm(), runsPerWeek, currentVdot(), plan.startDate?.let { LocalDate.parse(it) },
             )
-            training.setRace(race.copy(startVdot = vdot), res.plan)
+            training.setRaces(withVdot, res.plan)
         } catch (_: Exception) {
         }
     }
@@ -104,13 +105,17 @@ class LevelUpApp : Application() {
      */
     fun pacesFor(date: LocalDate = LocalDate.now()): com.leveluprun.app.training.PaceSet {
         val P = com.leveluprun.app.training.Paces
-        val race = training.state.value.race
+        val st = training.state.value
+        val race = st.nextRace(date)
         val current = currentVdot()
         if (race == null) return P.set(current)
         if (race.targetSeconds <= 0) return P.set(current, race.distanceKm)
         val goal = P.vdot(race.distanceKm * 1000, race.targetSeconds.toDouble())
-        val plan = training.state.value.plans.firstOrNull { it.id == com.leveluprun.app.training.RacePlanner.PLAN_ID }
-        val start = plan?.startDate?.let { LocalDate.parse(it) } ?: LocalDate.now()
+        // el bloque de esta carrera empieza el lunes siguiente a la carrera anterior (o al inicio del plan)
+        val prev = st.allRaces().lastOrNull { it.date < race.date }
+        val plan = st.plans.firstOrNull { it.id == com.leveluprun.app.training.RacePlanner.PLAN_ID }
+        val start = prev?.let { LocalDate.parse(it.date).with(java.time.DayOfWeek.MONDAY).plusWeeks(1) }
+            ?: plan?.startDate?.let { LocalDate.parse(it) } ?: LocalDate.now()
         val end = LocalDate.parse(race.date)
         val total = java.time.temporal.ChronoUnit.DAYS.between(start, end).coerceAtLeast(1)
         val f = (java.time.temporal.ChronoUnit.DAYS.between(start, date).toDouble() / total).coerceIn(0.0, 1.0)
@@ -127,9 +132,9 @@ class LevelUpApp : Application() {
 
     /** Próximo día de descanso (sin contar la víspera de la carrera) en las 2 próximas semanas. */
     fun nextRestDay(from: LocalDate = LocalDate.now()): LocalDate? {
-        val raceDate = training.state.value.race?.date?.let { LocalDate.parse(it) }
+        val eves = training.state.value.allRaces().map { LocalDate.parse(it.date).minusDays(1) }.toSet()
         return (1..14).map { from.plusDays(it.toLong()) }
-            .firstOrNull { schedule.typeFor(it) == DayType.REST && (raceDate == null || it != raceDate.minusDays(1)) && (raceDate == null || it.isBefore(raceDate)) }
+            .firstOrNull { schedule.typeFor(it) == DayType.REST && it !in eves }
     }
 
     /** Revisa la misión diaria y marca en el plan lo completado. */
@@ -159,29 +164,41 @@ class LevelUpApp : Application() {
         return activities.summaries.value.filter { it.startTime >= since }.maxOfOrNull { it.distanceM / 1000.0 } ?: 0.0
     }
 
-    /** Configura la carrera objetivo: genera el plan, marca el día de carrera y el anterior de descanso. */
-    fun setRace(race: com.leveluprun.app.training.RaceGoal): String? {
-        training.state.value.race?.let { old ->
-            val d = LocalDate.parse(old.date)
-            schedule.clearDate(d); schedule.clearDate(d.minusDays(1))
+    /**
+     * Guarda la lista de carreras objetivo: genera el plan encadenado, marca cada día de carrera
+     * y deja de descanso el día anterior. Devuelve avisos para mostrar.
+     */
+    fun setRaces(list: List<com.leveluprun.app.training.RaceGoal>): String? {
+        val old = training.state.value.allRaces()
+        old.forEach { r -> val d = LocalDate.parse(r.date); schedule.clearDate(d); schedule.clearDate(d.minusDays(1)) }
+        if (list.isEmpty()) {
+            training.clearRace()
+            return null
         }
-        val runsPerWeek = schedule.state.value.week.values.count { it == DayType.CARDIO_TECH }
         val vdot = currentVdot()
-        val res = com.leveluprun.app.training.RacePlanner.generate(race, LocalDate.now(), recentLongestKm(), runsPerWeek, vdot)
-        training.setRace(race.copy(startVdot = vdot), res.plan)
-        val d = LocalDate.parse(race.date)
-        schedule.setDate(d, DayType.RACE)
-        schedule.setDate(d.minusDays(1), DayType.REST)
+        val races = list.map { if (it.startVdot > 0) it else it.copy(startVdot = vdot) }.sortedBy { it.date }
+        val runsPerWeek = schedule.state.value.week.values.count { it == DayType.CARDIO_TECH }
+        // si ya había plan de carreras empezado, se mantiene su inicio para no perder lo hecho
+        val existingStart = training.state.value.plans.firstOrNull { it.id == com.leveluprun.app.training.RacePlanner.PLAN_ID }
+            ?.startDate?.let { LocalDate.parse(it) }
+            ?.takeIf { old.isNotEmpty() && !LocalDate.parse(races.first().date).with(java.time.DayOfWeek.MONDAY).isBefore(it) }
+        val res = com.leveluprun.app.training.RacePlanner.generateMulti(races, LocalDate.now(), recentLongestKm(), runsPerWeek, vdot, existingStart)
+        training.setRaces(races, res.plan)
+        val dates = races.map { LocalDate.parse(it.date) }.toSet()
+        races.forEach { r ->
+            val d = LocalDate.parse(r.date)
+            schedule.setDate(d, DayType.RACE)
+            if (d.minusDays(1) !in dates) schedule.setDate(d.minusDays(1), DayType.REST)
+        }
         return res.warning
     }
 
-    fun clearRace() {
-        training.state.value.race?.let { old ->
-            val d = LocalDate.parse(old.date)
-            schedule.clearDate(d); schedule.clearDate(d.minusDays(1))
-        }
-        training.clearRace()
-    }
+    fun addRace(r: com.leveluprun.app.training.RaceGoal): String? = setRaces(training.state.value.allRaces() + r)
+
+    fun replaceRace(old: com.leveluprun.app.training.RaceGoal, new: com.leveluprun.app.training.RaceGoal): String? =
+        setRaces(training.state.value.allRaces().map { if (it == old) new.copy(startVdot = old.startVdot) else it })
+
+    fun removeRace(r: com.leveluprun.app.training.RaceGoal): String? = setRaces(training.state.value.allRaces() - r)
 
     fun todayKm(): Double {
         val today = HunterSystem.today()
